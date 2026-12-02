@@ -12,7 +12,7 @@ Start:
 
 import math
 import io
-
+import hmac
 import numpy as np
 import pandas as pd
 import plotly.express as px
@@ -41,9 +41,13 @@ st.set_page_config(
 
 def hole_passwort():
     try:
-        return st.secrets["password"]
+        pw = st.secrets["password"]
+        if pw is not None and str(pw) != "":
+            return str(pw)
     except Exception:
-        return os.environ.get("APP_PASSWORD")
+        pass
+    env_pw = os.environ.get("APP_PASSWORD")
+    return env_pw if env_pw else None
 
 
 def check_password():
@@ -53,19 +57,29 @@ def check_password():
 
     soll = hole_passwort()
     st.subheader("🔒 Passwortgeschützter Bereich")
+
     if not soll:
-        st.error("Es ist kein Passwort konfiguriert. Bitte `password` in `.streamlit/secrets.toml` "
-                 "(bzw. in den Secrets der Hosting-Plattform) oder die Umgebungsvariable "
-                 "`APP_PASSWORD` setzen.")
+        st.error(
+            "Es ist kein Passwort konfiguriert. Bitte `password` in "
+            "`.streamlit/secrets.toml` (bzw. in den Secrets der Hosting-Plattform) "
+            "oder die Umgebungsvariable `APP_PASSWORD` setzen."
+        )
         return False
 
-    pwd = st.text_input("Bitte gib das Passwort ein, um die Simulation zu starten:", type="password")
-    if st.button("Anmelden"):
-        if hmac.compare_digest(pwd.encode("utf-8"), str(soll).encode("utf-8")):
+    with st.form("login_form", clear_on_submit=False):
+        pwd = st.text_input(
+            "Bitte gib das Passwort ein, um die Simulation zu starten:",
+            type="password",
+        )
+        submitted = st.form_submit_button("Anmelden")
+
+    if submitted:
+        if hmac.compare_digest(pwd.encode("utf-8"), soll.encode("utf-8")):
             st.session_state["password_correct"] = True
             st.rerun()
         else:
             st.error("Falsches Passwort!")
+
     return False
 
 
