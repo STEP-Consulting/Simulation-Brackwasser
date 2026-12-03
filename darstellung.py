@@ -224,7 +224,7 @@ def build_svg(res):
         # Konzentrat geht direkt in die Sole-Schiene
         x_sole_turn = cur_x + 25
         ortho_path(
-            [(cur_x, BOX_Y + 56), (x_sole_turn, BOX_Y + 56), (x_sole_turn, Y_SOLE), (X_SINK, Y_SOLE)],
+            [(cur_x, BOX_Y + 46), (x_sole_turn, BOX_Y + 46), (x_sole_turn, Y_SOLE), (X_SINK, Y_SOLE)],
             cls="pipe",
             marker="url(#arrow)",
         )
