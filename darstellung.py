@@ -1,9 +1,5 @@
 # -*- coding: utf-8 -*-
 """Darstellungshilfen ohne Streamlit-/Plotly-Abhängigkeit (testbar): Zahlenformat und Prozessfließbild (SVG)."""
-import math
-from html import escape
-
-
 from html import escape
 import numpy as np
 
@@ -21,7 +17,7 @@ def fmt_de(value, stellen=1):
 
 
 def build_svg(res):
-    """Prozessfließbild der gerechneten Variante mit Volumenströmen und TDS-Werten."""
+    """Prozessfließbild der gerechneten Variante mit Volumenströmen und TDS-Werten (Schwarz-Weiß)."""
     p = res["parameter"]
     d = res["df"].set_index("Strom")
     k = res["kenn"]
@@ -83,10 +79,8 @@ def build_svg(res):
                 continue
 
             r = min(radius, len1 / 2, len2 / 2)
-            # Punkt kurz vor der Ecke
             px_in = x1 - (dx1 / len1) * r
             py_in = y1 - (dy1 / len1) * r
-            # Punkt kurz nach der Ecke
             px_out = x1 + (dx2 / len2) * r
             py_out = y1 + (dy2 / len2) * r
 
@@ -118,7 +112,7 @@ def build_svg(res):
     def draw_node(x, y):
         parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" class="node"/>')
 
-    # SVG-Header & Styles
+    # SVG-Header & Styles (rein Schwarz-Weiß / Graustufen)
     parts.append(
         f'<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 {W} {H}" '
         f'preserveAspectRatio="xMidYMid meet" role="img">'
@@ -126,33 +120,25 @@ def build_svg(res):
         '<marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">'
         '<path d="M0,0.8 L7.5,4 L0,7.2 Z" class="head"/>'
         "</marker>"
-        '<marker id="arrow-prod" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">'
-        '<path d="M0,0.8 L7.5,4 L0,7.2 Z" class="head-prod"/>'
-        "</marker>"
-        '<marker id="arrow-sole" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">'
-        '<path d="M0,0.8 L7.5,4 L0,7.2 Z" class="head-sole"/>'
+        '<marker id="arrow-recirc" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">'
+        '<path d="M0,0.8 L7.5,4 L0,7.2 Z" class="head-recirc"/>'
         "</marker>"
         "</defs>"
         "<style>"
-        "text{font-family:Arial,Helvetica,sans-serif;fill:#111827}"
-        ".label{font-size:12.5px;font-weight:600}"
-        ".small{font-size:11px;fill:#374151}"
-        ".unit-title{font-size:15px;font-weight:700;fill:#0f172a}"
-        ".unit-sub{font-size:10.5px;fill:#475569}"
-        ".sink-title{font-size:13px;font-weight:700}"
-        ".kpi{font-size:12px;font-weight:600;fill:#1f2937}"
-        ".unit{fill:#ffffff;stroke:#1e293b;stroke-width:1.8}"
-        ".sink{fill:#f8fafc;stroke:#1e293b;stroke-width:1.8}"
-        ".sink-prod{fill:#eff6ff;stroke:#1d4ed8;stroke-width:1.8}"
-        ".sink-sole{fill:#fefce8;stroke:#854d0e;stroke-width:1.6}"
-        ".pipe{fill:none;stroke:#1e293b;stroke-width:1.8}"
-        ".pipe-prod{fill:none;stroke:#1d4ed8;stroke-width:1.8}"
-        ".pipe-sole{fill:none;stroke:#854d0e;stroke-width:1.7}"
-        ".pipe-recirc{fill:none;stroke:#475569;stroke-width:1.6;stroke-dasharray:5,3}"
-        ".head{fill:#1e293b}"
-        ".head-prod{fill:#1d4ed8}"
-        ".head-sole{fill:#854d0e}"
-        ".node{fill:#1e293b}"
+        "text{font-family:Arial,Helvetica,sans-serif;fill:#000000}"
+        ".label{font-size:12.5px;font-weight:600;fill:#000000}"
+        ".small{font-size:11px;fill:#222222}"
+        ".unit-title{font-size:15px;font-weight:700;fill:#000000}"
+        ".unit-sub{font-size:10.5px;fill:#333333}"
+        ".sink-title{font-size:13px;font-weight:700;fill:#000000}"
+        ".kpi{font-size:12px;font-weight:600;fill:#000000}"
+        ".unit{fill:#ffffff;stroke:#000000;stroke-width:1.8}"
+        ".sink{fill:#ffffff;stroke:#000000;stroke-width:1.8}"
+        ".pipe{fill:none;stroke:#000000;stroke-width:1.8}"
+        ".pipe-recirc{fill:none;stroke:#444444;stroke-width:1.6;stroke-dasharray:5,3}"
+        ".head{fill:#000000}"
+        ".head-recirc{fill:#444444}"
+        ".node{fill:#000000}"
         "</style>"
     )
 
@@ -177,8 +163,8 @@ def build_svg(res):
     x_uo_out = X_UO + BOX_W
     ortho_path(
         [(x_uo_out, BOX_Y + 18), (x_uo_out + 26, BOX_Y + 18), (x_uo_out + 26, Y_PROD), (X_SINK, Y_PROD)],
-        cls="pipe-prod",
-        marker="url(#arrow-prod)",
+        cls="pipe",
+        marker="url(#arrow)",
     )
     add_text(x_uo_out + 36, Y_PROD - 8, f"UO-Permeat: {lab(s_uo_perm)}", "small", "start")
 
@@ -199,6 +185,7 @@ def build_svg(res):
         ortho_path(
             [(x_nf_mid, BOX_Y + BOX_H), (x_nf_mid, Y_RECIRC), (X_MIX, Y_RECIRC), (X_MIX, Y_MAIN + 5)],
             cls="pipe-recirc",
+            marker="url(#arrow-recirc)",
         )
         add_text((x_nf_mid + X_MIX) / 2, Y_RECIRC - 7, f"NF-Permeat (Rezirkulation): {lab(s_nf_recirc)}", "small")
 
@@ -220,8 +207,8 @@ def build_svg(res):
         x_dil_turn = x_fcdi_out + 24
         ortho_path(
             [(x_fcdi_out, BOX_Y + 20), (x_dil_turn, BOX_Y + 20), (x_dil_turn, Y_PROD), (X_SINK, Y_PROD)],
-            cls="pipe-prod",
-            marker="url(#arrow-prod)",
+            cls="pipe",
+            marker="url(#arrow)",
         )
         add_text(x_dil_turn + 8, BOX_Y + 12, f"Diluat: {lab(s_dil)}", "small", "start")
 
@@ -229,8 +216,8 @@ def build_svg(res):
         x_sole_turn = x_fcdi_out + 46
         ortho_path(
             [(x_fcdi_out, BOX_Y + 56), (x_sole_turn, BOX_Y + 56), (x_sole_turn, Y_SOLE), (X_SINK, Y_SOLE)],
-            cls="pipe-sole",
-            marker="url(#arrow-sole)",
+            cls="pipe",
+            marker="url(#arrow)",
         )
         add_text(x_fcdi + BOX_W / 2, BOX_Y + BOX_H + 16, f"Sole: {lab(s_brine)}", "small")
     else:
@@ -238,13 +225,13 @@ def build_svg(res):
         x_sole_turn = cur_x + 25
         ortho_path(
             [(cur_x, BOX_Y + 56), (x_sole_turn, BOX_Y + 56), (x_sole_turn, Y_SOLE), (X_SINK, Y_SOLE)],
-            cls="pipe-sole",
-            marker="url(#arrow-sole)",
+            cls="pipe",
+            marker="url(#arrow)",
         )
 
     # 5. Zielblöcke rechts: Produkt & Sole
-    draw_sink(Y_PROD, 44, "Produkt", lab(row_name("P")), cls="sink sink-prod")
-    draw_sink(Y_SOLE, 46, "Sole (Abfluss)", lab(row_name("B")), cls="sink sink-sole")
+    draw_sink(Y_PROD, 44, "Produkt", lab(row_name("P")), cls="sink")
+    draw_sink(Y_SOLE, 46, "Sole (Abfluss)", lab(row_name("B")), cls="sink")
 
     # 6. Kennzahlen-Leiste unten
     kpi_text = (
