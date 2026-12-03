@@ -192,7 +192,7 @@ def build_svg(res):
         # NF-Konzentrat weiter nach rechts
         x_nf_out = x_nf + BOX_W
         cur_x = x_nf_out + 75
-        ortho_path([(x_nf_out, BOX_Y + 38), (cur_x, BOX_Y + 38)])
+        ortho_path([(x_nf_out, BOX_Y + 48), (cur_x, BOX_Y + 48)])
         add_text(x_nf + BOX_W / 2, BOX_Y - 10, f"NF-Konzentrat: {lab(s_nf_conc)}", "small")
 
     # 4. Optionale FCDI-Stufe oder direkter Sole-Abgang
