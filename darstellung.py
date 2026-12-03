@@ -219,7 +219,7 @@ def build_svg(res):
             cls="pipe",
             marker="url(#arrow)",
         )
-        add_text(x_fcdi + BOX_W / 2, BOX_Y + BOX_H + 28, f"Sole: {lab(s_brine)}", "small")
+     
     else:
         # Konzentrat geht direkt in die Sole-Schiene
         x_sole_turn = cur_x + 25
