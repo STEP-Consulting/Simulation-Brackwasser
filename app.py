@@ -10,9 +10,11 @@ Start:
     streamlit run app.py
 """
 
-import math
-import io
 import hmac
+import io
+import math
+import os
+
 import numpy as np
 import pandas as pd
 import plotly.express as px
@@ -38,6 +40,7 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
 
 def hole_passwort():
     try:
@@ -139,19 +142,19 @@ with st.expander("Bedienung und Modellübersicht", expanded=False):
         """
         **So verwendest du die Simulation**
 
-        1. Stelle links die Rohwasser- und Verfahrensparameter ein.
-        2. Wähle die Anlagenvariante und den Bilanzierungsmodus.
-        3. Die Ergebnisse werden automatisch neu berechnet.
-        4. Im Variantenvergleich werden alle vier Anlagenkonzepte mit denselben
+1. Stelle links die Rohwasser- und Verfahrensparameter ein.
+2. Wähle die Anlagenvariante und den Bilanzierungsmodus.
+3. Die Ergebnisse werden automatisch neu berechnet.
+4. Im Variantenvergleich werden alle vier Anlagenkonzepte mit denselben
            Rohwasser- und Betriebsparametern gegenübergestellt.
-        5. In der Parameterstudie lässt sich der Einfluss eines einzelnen
+5. In der Parameterstudie lässt sich der Einfluss eines einzelnen
            Parameters auf ausgewählte Ergebnisgrößen untersuchen.
 
         **Abgebildete Anlagenvarianten**
-        - UO (Bestand)
-        - UO + NF
-        - UO + FCDI
-        - UO + NF + FCDI
+- UO (Bestand)
+- UO + NF
+- UO + FCDI
+- UO + NF + FCDI
 
         Die Rückhalte-, Druck- und Energiemodelle sind Regressionsmodelle.
         Die vom Rechenkern ausgegebenen Gültigkeitsbereichs- und
@@ -212,15 +215,23 @@ with st.sidebar:
         )
 
     with st.expander("NF – Nanofiltration", expanded=True):
-        y_nf = st.slider(
-            "NF-Ausbeute (%)", 1.0, 99.0,
-            float(p_default["y_nf"]), 1.0, key="bw_y_nf",
+        druck_interp = st.checkbox(
+            "Druck-Interpolation (8–12 bar) nutzen",
+            value=True,
+            key="bw_druck_interp",
+            help="Übernimmt druckabhängige NF-Kennwerte aus den hinterlegten Messpunkten.",
         )
         p_nf = st.number_input(
             "NF-Zulaufdruck (bar)",
             min_value=0.0, max_value=100.0,
             value=float(p_default["p_nf"]), step=0.5,
             key="bw_p_nf",
+        )
+        y_nf = st.slider(
+            "NF-Ausbeute (%)", 1.0, 99.0,
+            float(p_default["y_nf"]), 1.0, key="bw_y_nf",
+            disabled=druck_interp,
+            help="Wird bei aktiver Druck-Interpolation aus dem Betriebsdruck abgeleitet.",
         )
         nf_modul = st.selectbox(
             "NF-Modul / Regression",
@@ -284,6 +295,7 @@ p_basis.update(
         "y_uo": float(y_uo),
         "y_nf": float(y_nf),
         "p_nf": float(p_nf),
+        "druck_interpolation": bool(druck_interp),
         "y_fcdi": float(y_fcdi),
         "eta_pumpe": float(eta_pumpe),
         "nf_modul": nf_modul,
