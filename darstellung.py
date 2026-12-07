@@ -24,6 +24,7 @@ def build_svg(res):
 
     nf = bool(p["nf"])
     fcdi = bool(p["fcdi"])
+    anteil_prod_pct = float(p.get("nf_perm_produkt_anteil", 0.0))
 
     def row_name(prefix):
         matches = [n for n in d.index if str(n).startswith(prefix)]
@@ -31,17 +32,20 @@ def build_svg(res):
             raise KeyError(f"Kein Strom mit Präfix '{prefix}' gefunden.")
         return matches[0]
 
+    def has_row(prefix):
+        return any(str(n).startswith(prefix) for n in d.index)
+
     def lab(stream_key):
         r = d.loc[stream_key]
         vol = fmt_de(r["Volumenstrom (m³/h)"], 1)
         tds = fmt_de(r["TDS (mg/L)"], 0)
         return f"{vol} m³/h · {tds} mg/L"
 
-    # Layout-Konstanten (zentrale Geometrie statt verstreuter Magic Numbers)
+    # Layout-Konstanten
     W, H = 1220, 345
     Y_PROD = 46      # Obere Sammelleitung: Produkt
     Y_MAIN = 132     # Hauptachse: Zulauf & Apparate
-    Y_SOLE = 218     # Untere Sammelleitung: Konzentrat
+    Y_SOLE = 218     # Untere Sammelleitung: Sole / Abfluss
     Y_RECIRC = 280   # Eigene Spur unterhalb der Sole für NF-Rezirkulation
 
     BOX_W, BOX_H = 116, 76
@@ -51,7 +55,6 @@ def build_svg(res):
     X_MIX = 165
     X_UO = 215
     X_SINK = 965
-    SINK_W = 235
 
     parts = []
 
@@ -103,6 +106,7 @@ def build_svg(res):
 
     def draw_sink(y_center, h, title, val_text, cls="sink"):
         y_top = y_center - h / 2
+        SINK_W = 235
         parts.append(
             f'<rect x="{X_SINK}" y="{y_top:.1f}" width="{SINK_W}" height="{h}" rx="7" class="{cls}"/>'
         )
@@ -135,9 +139,9 @@ def build_svg(res):
         ".unit{fill:#ffffff;stroke:#000000;stroke-width:1.8}"
         ".sink{fill:#ffffff;stroke:#000000;stroke-width:1.8}"
         ".pipe{fill:none;stroke:#000000;stroke-width:1.8}"
-        ".pipe-recirc{fill:none;stroke:#444444;stroke-width:1.6;stroke-dasharray:5,3}"
+        ".pipe-recirc{fill:none;stroke:#333333;stroke-width:1.6;stroke-dasharray:5,3}"
         ".head{fill:#000000}"
-        ".head-recirc{fill:#444444}"
+        ".head-recirc{fill:#333333}"
         ".node{fill:#000000}"
         "</style>"
     )
@@ -159,7 +163,6 @@ def build_svg(res):
 
     add_text(X_UO + BOX_W / 2, BOX_Y - 10, f"Zulauf {lab(s_uo_in)}", "small")
 
-    # UO-Permeat -> obere Produkt-Schiene
     x_uo_out = X_UO + BOX_W
     ortho_path(
         [(x_uo_out, BOX_Y + 18), (x_uo_out + 26, BOX_Y + 18), (x_uo_out + 26, Y_PROD), (X_SINK, Y_PROD)],
@@ -168,32 +171,58 @@ def build_svg(res):
     )
     add_text(x_uo_out + 36, Y_PROD - 8, f"UO-Permeat: {lab(s_uo_perm)}", "small", "start")
 
-    # UO-Konzentrat (Strom 4) weiter nach rechts
     cur_x = x_uo_out + 75
     ortho_path([(x_uo_out, BOX_Y + 56), (cur_x, BOX_Y + 56)])
-    add_text((x_uo_out + cur_x) / 2, BOX_Y + 90, f"{lab(s_uo_conc)}", "small")
+    add_text((x_uo_out + cur_x) / 2, BOX_Y + 72, f"Strom 4 · {lab(s_uo_conc)}", "small")
 
-    # 3. Optionale Nanofiltration (NF)
+    # 3. Optionale Nanofiltration (NF) mit Rückführung & Produkt-Beimischung
     if nf:
         x_nf = cur_x
         draw_unit(x_nf, "NF", "Nanofiltration")
-        s_nf_recirc = row_name("5")
+        s_nf_feed_key = row_name("5a") if has_row("5a") else row_name("5")
+        s_nf_prod_key = row_name("5b") if has_row("5b") else None
         s_nf_conc = row_name("6")
 
-        # NF-Permeat (Rezirkulation) sauber auf eigener Spur unten zum Mischpunkt
         x_nf_mid = x_nf + BOX_W / 2
-        ortho_path(
-            [(x_nf_mid, BOX_Y + BOX_H), (x_nf_mid, Y_RECIRC), (X_MIX, Y_RECIRC), (X_MIX, Y_MAIN + 5)],
-            cls="pipe-recirc",
-            marker="url(#arrow-recirc)",
-        )
-        add_text((x_nf_mid + X_MIX) / 2, Y_RECIRC - 7, f"NF-Permeat (Rezirkulation): {lab(s_nf_recirc)}", "small")
+        v_nf_feed = float(d.loc[s_nf_feed_key, "Volumenstrom (m³/h)"])
+
+        # Rückführung in den Zulauf (untere Spur), falls ein Rückführstrom vorhanden ist
+        if v_nf_feed > 0.001:
+            ortho_path(
+                [(x_nf_mid, BOX_Y + BOX_H), (x_nf_mid, Y_RECIRC), (X_MIX, Y_RECIRC), (X_MIX, Y_MAIN + 5)],
+                cls="pipe-recirc",
+                marker="url(#arrow-recirc)",
+            )
+            add_text(
+                (x_nf_mid + X_MIX) / 2,
+                Y_RECIRC - 7,
+                f"NF-Permeat (Rückführung): {lab(s_nf_feed_key)}",
+                "small",
+            )
+
+        # Gestrichelte Linie zum Produktstrom, wenn Anteil > 1 % und Beimischstrom vorhanden
+        if anteil_prod_pct > 1.0 and s_nf_prod_key is not None:
+            v_nf_prod = float(d.loc[s_nf_prod_key, "Volumenstrom (m³/h)"])
+            if v_nf_prod > 0.001:
+                x_blend = x_nf + BOX_W + 18
+                ortho_path(
+                    [(x_nf_mid, BOX_Y + BOX_H), (x_nf_mid, Y_RECIRC - 26), (x_blend, Y_RECIRC - 26), (x_blend, Y_PROD)],
+                    cls="pipe-recirc",
+                    marker="url(#arrow-recirc)",
+                )
+                add_text(
+                    x_blend + 8,
+                    Y_PROD + 14,
+                    f"NF -> Produkt ({fmt_de(anteil_prod_pct, 0)} %): {lab(s_nf_prod_key)}",
+                    "small",
+                    "start",
+                )
 
         # NF-Konzentrat weiter nach rechts
         x_nf_out = x_nf + BOX_W
         cur_x = x_nf_out + 75
-        ortho_path([(x_nf_out, BOX_Y + 56), (cur_x, BOX_Y + 56)])
-
+        ortho_path([(x_nf_out, BOX_Y + 38), (cur_x, BOX_Y + 38)])
+        add_text(x_nf + BOX_W / 2, BOX_Y - 10, f"NF-Konzentrat: {lab(s_nf_conc)}", "small")
 
     # 4. Optionale FCDI-Stufe oder direkter Sole-Abgang
     if fcdi:
@@ -203,7 +232,6 @@ def build_svg(res):
         s_brine = row_name("8")
 
         x_fcdi_out = x_fcdi + BOX_W
-        # Diluat -> obere Produkt-Schiene
         x_dil_turn = x_fcdi_out + 24
         ortho_path(
             [(x_fcdi_out, BOX_Y + 20), (x_dil_turn, BOX_Y + 20), (x_dil_turn, Y_PROD), (X_SINK, Y_PROD)],
@@ -212,16 +240,14 @@ def build_svg(res):
         )
         add_text(x_dil_turn + 8, BOX_Y + 12, f"Diluat: {lab(s_dil)}", "small", "start")
 
-        # Sole -> untere Sole-Schiene
         x_sole_turn = x_fcdi_out + 46
         ortho_path(
             [(x_fcdi_out, BOX_Y + 56), (x_sole_turn, BOX_Y + 56), (x_sole_turn, Y_SOLE), (X_SINK, Y_SOLE)],
             cls="pipe",
             marker="url(#arrow)",
         )
-     
+        add_text(x_fcdi + BOX_W / 2, BOX_Y + BOX_H + 16, f"Sole: {lab(s_brine)}", "small")
     else:
-        # Konzentrat geht direkt in die Sole-Schiene
         x_sole_turn = cur_x + 25
         ortho_path(
             [(cur_x, BOX_Y + 56), (x_sole_turn, BOX_Y + 56), (x_sole_turn, Y_SOLE), (X_SINK, Y_SOLE)],
@@ -231,7 +257,7 @@ def build_svg(res):
 
     # 5. Zielblöcke rechts: Produkt & Sole
     draw_sink(Y_PROD, 44, "Produkt", lab(row_name("P")), cls="sink")
-    draw_sink(Y_SOLE, 46, "Konzentrat", lab(row_name("B")), cls="sink")
+    draw_sink(Y_SOLE, 46, "Sole (Abfluss)", lab(row_name("B")), cls="sink")
 
     # 6. Kennzahlen-Leiste unten
     kpi_text = (
