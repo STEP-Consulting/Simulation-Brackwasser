@@ -1,20 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Rechenkern: Brackwasser-Aufbereitung (UO, UO + NF, UO + FCDI, UO + NF + FCDI)
-
-Abgeleitet aus der Excel-Simulation „E190_TP05_16-2 Simulierung Konzept 4 – Brackwasser“.
-Prozess:  Rohwasser -> UO (Umkehrosmose) -> Permeat = Produkt
-          UO-Konzentrat -> [NF] -> NF-Permeat zurück in den UO-Zulauf (Rezirkulation)
-          UO- bzw. NF-Konzentrat -> [FCDI] -> Diluat = Produkt, Konzentrat = Sole
-
-Die Rückhalte, Drücke und spezifischen Energien der Verfahren sind Surrogatmodelle
-(lineare bzw. quadratische Regressionen) aus Simulations- und Versuchsdaten (siehe DATEN).
-Rezirkulationen werden iterativ gelöst (statt Excel-Solver).
-
-Zwei Betriebsmodi zur Nachrechnung der Excel-Datei:
-  bilanz_modus="excel"   : UO-Konzentrat-Salzbilanz wie im Excel (NF-Permeat statt UO-Permeat abgezogen)
-  nf_energie_basis="permeat": NF-Energie je m³ Permeat wie im Excel (statt je m³ NF-Zulauf)
-Standard ist jeweils die physikalisch konsistente Variante ("korrekt" bzw. "zulauf").
+...
 """
 
 import copy
@@ -27,12 +14,11 @@ import pandas as pd
 # 1. DATEN UND KOEFFIZIENTEN
 # =========================================================
 
-# Rohdaten der Regressionen (Quelle: Excel, Blätter „Auswertung UO/NF/FCDI“, „Labordaten …“)
 DATEN = {
-    "uo_niedrig": {  # TDS-Feed 1.000 mg/L, UO-Simulation (WAVE)
+    "uo_niedrig": {
         "ausbeute": [55, 65, 75, 85], "rej_tds": [99.154, 98.603, 98.052, 97.502], "rej_so4": [99.9, 99.9, 99.85, 99.8],
         "p_feed": [6.82, 8.27, 9.71, 11.16], "p_konz": [3.78, 5.74, 7.70, 9.65], "e_spec": [0.47, 0.44, 0.41, 0.39]},
-    "uo_hoch": {  # TDS-Feed 10.000 mg/L
+    "uo_hoch": {
         "ausbeute": [55, 65, 75], "rej_tds": [99.0435, 98.9884, 98.9333], "rej_so4": [99.9, 99.875, 99.8],
         "p_feed": [21.52, 22.96, 24.41], "p_konz": [18.39, 20.34, 22.30], "e_spec": [1.31, 1.28, 1.25]},
     "nf_A": {"tds_feed": [3610, 7670, 18700], "rej_tds": [56.5097, 43.15515, 47.96791], "rej_so4": [85.0, 80.90909, 80.71429]},
@@ -43,7 +29,6 @@ DATEN = {
                   "rej_tds": [81.5352, 64.80671, 78.0419], "rej_so4": [81.22944, 65.63674, 78.05594], "e_spec": [17.63, 15.3363, 15.37806]},
 }
 
-# Druck-Stützstellen (in bar, aufsteigend sortiert) und Kennwerte (Beispielwerte – durch Messwerte ersetzen)
 DRUCK_STUETZEN_BAR = np.array([8.0, 12.0], dtype=float)
 DRUCK_KENNWERTE = {
     "y_nf": np.array([50.0, 60.0], dtype=float),
@@ -51,25 +36,23 @@ DRUCK_KENNWERTE = {
     "e_nf_zusatz": np.array([0.0, 0.05], dtype=float),
 }
 
-# Koeffizienten wie in der Excel-Datei hinterlegt (Ausbeute in %, bei FCDI als Anteil 0..1)
 UO_KOEFF = {
     "niedrig": dict(rej_tds=(-0.055, 102.175), rej_so4=(-0.0035, 100.1075), p_feed=(0.1446, -1.132), p_konz=(0.1957, -6.9815), e_spec=(-0.0027, 0.6165)),
     "hoch": dict(rej_tds=(-0.0055, 99.3442), rej_so4=(-0.005, 100.185), p_feed=(0.1445, 13.5708), p_konz=(0.1955, 7.6358), e_spec=(-0.003, 1.475)),
 }
-FCDI_KOEFF = {  # y = a*TDS_in + b*Ausbeute(Anteil) + c
+FCDI_KOEFF = {
     "niedrig": dict(rej_tds=(0.00024, -1.283192, 96.770159), e_spec=(0.000153, -0.48137, 2.411647), rej_so4=(0.001719, -0.01239, 83.0722)),
     "hoch": dict(rej_tds=(-0.021396, 102.43436, 795.870347), e_spec=(-0.001621, 1.746077, 74.756989), rej_so4=(-0.019348, 0.916995, 727.665571)),
 }
 NF_KOEFF_B = dict(rej_tds=(-5.2392e-08, 0.00082492, 83.3248), rej_so4=(-2.8999e-08, 0.00057804, 96.6212))
 
-# Gültigkeitsbereiche (aus den Excel-Formeln)
-UO_REJ_GRENZE = 5000.0             # < 5.000 mg/L: Regression 1.000 mg/L, sonst 10.000 mg/L
-UO_PE_NIEDRIG_MAX = 2000.0         # Druck/Energie nur < 2.000 mg/L ...
-UO_PE_HOCH = (9000.0, 11000.0)     # ... oder 9.000 bis 11.000 mg/L
-NF_BEREICH = (2000.0, 20000.0)     # „Simulationsgrenzen“ NF-TDS-Feed
+UO_REJ_GRENZE = 5000.0
+UO_PE_NIEDRIG_MAX = 2000.0
+UO_PE_HOCH = (9000.0, 11000.0)
+NF_BEREICH = (2000.0, 20000.0)
 NF_DATENBEREICH = (3610.0, 18700.0)
 FCDI_BEREICH_NIEDRIG = (3000.0, 13000.0)
-FCDI_BEREICH_NIEDRIG_TDS_E = (2000.0, 13000.0)   # Blatt 4b: Rückhalt TDS und Energie ab 2.000 mg/L
+FCDI_BEREICH_NIEDRIG_TDS_E = (2000.0, 13000.0)
 FCDI_BEREICH_HOCH = (35000.0, 38000.0)
 FCDI_AUSBEUTE_DATEN = (50.0, 83.4)
 ANTISCALANT_MG_L = 3.0
@@ -94,7 +77,6 @@ def fit_quadratisch(x, y):
 
 
 def fit_ebene(tds, ausbeute_pct, y):
-    """y = a*TDS + b*Ausbeute(Anteil) + c (exakt durch 3 Punkte)."""
     A = np.column_stack([np.asarray(tds, float), np.asarray(ausbeute_pct, float) / 100.0, np.ones(len(tds))])
     sol = np.linalg.lstsq(A, np.asarray(y, float), rcond=None)[0]
     return tuple(float(v) for v in sol)
@@ -116,7 +98,6 @@ def _clip_rej(x):
 
 
 def druck_eigenschaften(druck_bar):
-    """Interpoliert druckabhängige Kennwerte über die gemessenen Druckpunkte."""
     d_val = float(druck_bar)
     warn = []
     if d_val < float(DRUCK_STUETZEN_BAR.min()) or d_val > float(DRUCK_STUETZEN_BAR.max()):
@@ -132,13 +113,11 @@ def druck_eigenschaften(druck_bar):
 
 
 def uo_eigenschaften(tds, ausbeute_pct, range_modus="extrapolieren"):
-    """Rückhalte (%), Drücke (bar) und spez. Energie (kWh/m³ Permeat) der UO."""
     warn = []
     serie_rej = "niedrig" if tds < UO_REJ_GRENZE else "hoch"
     r = UO_KOEFF[serie_rej]
     out = dict(rej_tds=_clip_rej(r["rej_tds"][0] * ausbeute_pct + r["rej_tds"][1]),
                rej_so4=_clip_rej(r["rej_so4"][0] * ausbeute_pct + r["rej_so4"][1]), serie_rej=serie_rej)
-    # Druck / Energie: Excel erlaubt nur 2 Bereiche
     if tds < UO_PE_NIEDRIG_MAX:
         serie = "niedrig"
     elif UO_PE_HOCH[0] <= tds <= UO_PE_HOCH[1]:
@@ -164,7 +143,6 @@ def uo_eigenschaften(tds, ausbeute_pct, range_modus="extrapolieren"):
 
 
 def nf_eigenschaften(tds, modul="B", rej_tds_offset=0.0):
-    """TDS- und Sulfat-Rückhalt (%) der NF in Abhängigkeit vom NF-Zulauf-TDS (quadratische Regression)."""
     k = nf_koeff(modul)
     warn = []
     rt = k["rej_tds"][0] * tds ** 2 + k["rej_tds"][1] * tds + k["rej_tds"][2] + float(rej_tds_offset)
@@ -177,10 +155,6 @@ def nf_eigenschaften(tds, modul="B", rej_tds_offset=0.0):
 
 
 def fcdi_eigenschaften(tds, ausbeute_pct, range_modus="extrapolieren", excel=False):
-    """TDS-/Sulfat-Rückhalt (%) und spez. Energie (kWh/m³ Diluat) der FCDI.
-
-    excel=True: Sulfat-Ausbeutekoeffizient wie im Excel verwendet (dort in %-Einheiten, aber mit Ausbeute als Anteil multipliziert,
-    dadurch 100-fach zu klein). excel=False: Koeffizient wird korrekt auf Ausbeute als Anteil umgerechnet (x100)."""
     warn = []
     y = ausbeute_pct / 100.0
 
@@ -225,12 +199,13 @@ def standard_parameter():
         variante="UO + NF + FCDI", nf=True, fcdi=True,
         v_feed=10.0, tds_feed=1000.0, so4_feed=200.0,
         y_uo=55.0, y_nf=50.0, p_nf=12.0, y_fcdi=50.0,
+        nf_perm_produkt_anteil=0.0,      # 0..100 % des NF-Permeats ins Produkt, Rest zurück in Feed
         druck_interpolation=False,
         eta_pumpe=0.75, nf_modul="B",
-        bilanz_modus="korrekt",          # "korrekt" | "excel"
-        nf_energie_basis="zulauf",       # "zulauf" | "permeat"
-        range_modus="extrapolieren",     # "extrapolieren" | "streng"
-        strompreis=0.20,                 # €/kWh (Annahme)
+        bilanz_modus="korrekt",
+        nf_energie_basis="zulauf",
+        range_modus="extrapolieren",
+        strompreis=0.20,
     )
 
 
@@ -244,12 +219,20 @@ def mit_variante(p, name):
 def _loesen(p, warn, rej_tds_offset=0.0):
     v1, c1, s1 = p["v_feed"], p["tds_feed"], p["so4_feed"]
     yu, yn = p["y_uo"] / 100.0, p["y_nf"] / 100.0
+    f_prod = min(max(float(p.get("nf_perm_produkt_anteil", 0.0)) / 100.0, 0.0), 1.0)
     nf = bool(p["nf"])
-    v2 = v1 / (1.0 - (1.0 - yu) * yn) if nf else v1
+
+    # Mit NF-Permeat-Einmischung ins Produkt geht nur (1 - f_prod) * v5 zurück in den Zulauf:
+    # v2 = v1 + (1 - f_prod) * v5, mit v5 = yn * (v2 - yu * v2) = yn * (1 - yu) * v2
+    r_feed = (1.0 - f_prod) * yn * (1.0 - yu) if nf else 0.0
+    v2 = v1 / (1.0 - r_feed)
     v3 = yu * v2
     v4 = v2 - v3
     v5 = yn * v4 if nf else 0.0
+    v5_feed = (1.0 - f_prod) * v5 if nf else 0.0
+    v5_prod = f_prod * v5 if nf else 0.0
     v6 = v4 - v5 if nf else v4
+
     c2, s2 = c1, s1
     c5 = s5 = 0.0
     it = 0
@@ -267,15 +250,15 @@ def _loesen(p, warn, rej_tds_offset=0.0):
             nfp = nf_eigenschaften(c4, p["nf_modul"], rej_tds_offset=rej_tds_offset)
             c5n = c4 * (1 - nfp["rej_tds"] / 100.0)
             s5n = s4 * (1 - nfp["rej_so4"] / 100.0)
-            c2n = (v1 * c1 + v5 * c5n) / v2
-            s2n = (v1 * s1 + v5 * s5n) / v2
+            c2n = (v1 * c1 + v5_feed * c5n) / v2
+            s2n = (v1 * s1 + v5_feed * s5n) / v2
             dif = abs(c2n - c2) + abs(s2n - s2) + abs(c5n - c5) + abs(s5n - s5)
             c2, s2, c5, s5 = c2n, s2n, c5n, s5n
         else:
             dif = 0.0
         if dif < 1e-11:
             break
-    # konsistente Endwerte
+
     uo = uo_eigenschaften(c2, p["y_uo"], p["range_modus"])
     c3 = c2 * (1 - uo["rej_tds"] / 100.0)
     s3 = s2 * (1 - uo["rej_so4"] / 100.0)
@@ -297,12 +280,14 @@ def _loesen(p, warn, rej_tds_offset=0.0):
     warn += uo["warnungen"]
     if nfp:
         warn += nfp["warnungen"]
-    return dict(v2=v2, v3=v3, v4=v4, v5=v5, v6=v6, c2=c2, s2=s2, c3=c3, s3=s3, c4=c4, s4=s4, c5=c5, s5=s5, c6=c6, s6=s6,
-                uo=uo, nfp=nfp, iterationen=it, konvergenz_diff=dif)
+    return dict(
+        v2=v2, v3=v3, v4=v4, v5=v5, v5_feed=v5_feed, v5_prod=v5_prod, v6=v6,
+        c2=c2, s2=s2, c3=c3, s3=s3, c4=c4, s4=s4, c5=c5, s5=s5, c6=c6, s6=s6,
+        uo=uo, nfp=nfp, iterationen=it, konvergenz_diff=dif,
+    )
 
 
 def simuliere(p):
-    """Berechnet Stoffströme, Konzentrationen, Energie und Chemikalien für eine Variante."""
     warn = []
     p = copy.deepcopy(p)
     d_res = None
@@ -335,15 +320,25 @@ def simuliere(p):
     else:
         vd = vc = 0.0
         cd = sd = cc = sc_ = 0.0
-    vp = s["v3"] + vd
-    cp = (s["v3"] * s["c3"] + vd * cd) / vp if not math.isnan(cd) else math.nan
-    sp = (s["v3"] * s["s3"] + vd * sd) / vp if not math.isnan(sd) else math.nan
+
+    # Produktstrom inklusive anteiligem NF-Permeat (v5_prod)
+    vp_vor_nf = s["v3"] + vd
+    vp = vp_vor_nf + s["v5_prod"]
+    if math.isnan(cd) or (s["v5_prod"] > 0 and math.isnan(s["c5"])):
+        cp = math.nan
+    else:
+        cp = (s["v3"] * s["c3"] + vd * cd + s["v5_prod"] * s["c5"]) / vp
+
+    if math.isnan(sd) or (s["v5_prod"] > 0 and math.isnan(s["s5"])):
+        sp = math.nan
+    else:
+        sp = (s["v3"] * s["s3"] + vd * sd + s["v5_prod"] * s["s5"]) / vp
+
     if fcdi:
         vb, cb, sb = vc, cc, sc_
     else:
         vb, cb, sb = s["v6"], s["c6"], s["s6"]
 
-    # --- Energie (kW bzw. kWh/m³ Produkt)
     uo = s["uo"]
     e_uo_spez_perm = uo["e_spec"]
     p_uo = e_uo_spez_perm * s["v3"]
@@ -360,17 +355,19 @@ def simuliere(p):
     p_ges = p_uo + p_nf + p_fc
     spez = {k: v / vp for k, v in (("UO", p_uo), ("NF", p_nf), ("FCDI", p_fc))}
     spez["gesamt"] = p_ges / vp
-    # --- Chemikalien (je m³ Produkt, g/m³): Dosierung am UO-Zulauf
     serie_chem = "niedrig" if s["c2"] < UO_REJ_GRENZE else "hoch"
     chem = dict(antiscalant=ANTISCALANT_MG_L * s["v2"] / vp, hcl=HCL_MG_L[serie_chem] * s["v2"] / vp)
 
-    # --- Stromtabelle
     zeilen = [
         ("1 Rohwasser", v1, c1, s1), ("2 UO-Zulauf", s["v2"], s["c2"], s["s2"]), ("3 UO-Permeat", s["v3"], s["c3"], s["s3"]),
         ("4 UO-Konzentrat", s["v4"], s["c4"], s["s4"]),
     ]
     if nf:
-        zeilen += [("5 NF-Permeat (Rezirkulation)", s["v5"], s["c5"], s["s5"]), ("6 NF-Konzentrat", s["v6"], s["c6"], s["s6"])]
+        zeilen += [
+            ("5a NF-Permeat (Rückführung)", s["v5_feed"], s["c5"], s["s5"]),
+            ("5b NF-Permeat (Produkt-Beimischung)", s["v5_prod"], s["c5"], s["s5"]),
+            ("6 NF-Konzentrat", s["v6"], s["c6"], s["s6"]),
+        ]
     if fcdi:
         zeilen += [("7 FCDI-Diluat", vd, cd, sd), ("8 FCDI-Konzentrat", vc, cc, sc_)]
     zeilen += [("P Produkt", vp, cp, sp), ("B Sole (Abfluss)", vb, cb, sb)]
@@ -381,6 +378,7 @@ def simuliere(p):
     salz_abw = (v1 * c1 - vp * cp - vb * cb) if not (math.isnan(cp) or math.isnan(cb)) else math.nan
     kenn = dict(
         v_produkt=vp, tds_produkt=cp, so4_produkt=sp, v_sole=vb, tds_sole=cb, so4_sole=sb,
+        v_nf_perm_produkt=s["v5_prod"], v_nf_perm_feed=s["v5_feed"],
         ausbeute=vp / v1 * 100.0, rueckhalt_gesamt=(1 - cp / c1) * 100.0 if not math.isnan(cp) else math.nan,
         rueckhalt_so4_gesamt=(1 - sp / s1) * 100.0 if not math.isnan(sp) else math.nan,
         leistung_kw=p_ges, p_uo_kw=p_uo, p_nf_kw=p_nf, p_fcdi_kw=p_fc,
@@ -390,7 +388,6 @@ def simuliere(p):
         e_nf_spez_perm=e_nf_spez_perm, iterationen=s["iterationen"], volumen_uo_zulauf=s["v2"],
         gueltig=not any(math.isnan(x) for x in (cp, p_ges, cb)),
     )
-    # Warnungen eindeutig machen
     seen = []
     for w in warn:
         if w not in seen:
@@ -399,7 +396,6 @@ def simuliere(p):
 
 
 def vergleich(p):
-    """Rechnet alle vier Varianten mit denselben Eingaben."""
     return {n: simuliere(mit_variante(p, n)) for n in VARIANTEN}
 
 
@@ -418,7 +414,6 @@ def parameterstudie(p, schluessel, werte, ausgaben=("ausbeute", "tds_produkt", "
     return pd.DataFrame(zeilen)
 
 
-# Referenzwerte aus der Excel-Datei (Zwischenspeicher der Solver-Ergebnisse)
 EXCEL_REFERENZ = {
     "4a": dict(v2=12.9032, c2=834.7134, v3=7.0968, c3=7.0951, c4=1722.2222, c5=265.3928, c6=3179.0517, c8=6259.2837, v_diluat=1.4516, c_diluat=98.8197,
                v_produkt=8.5484, c_produkt=22.6709, ausbeute=85.4839, e_gesamt=0.9431, e_uo=0.3885, e_nf=0.1034, e_fcdi=0.4512),
