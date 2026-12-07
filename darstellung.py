@@ -41,7 +41,7 @@ def build_svg(res):
     W, H = 1220, 345
     Y_PROD = 46      # Obere Sammelleitung: Produkt
     Y_MAIN = 132     # Hauptachse: Zulauf & Apparate
-    Y_SOLE = 218     # Untere Sammelleitung: Sole / Abfluss
+    Y_SOLE = 218     # Untere Sammelleitung: Konzentrat
     Y_RECIRC = 280   # Eigene Spur unterhalb der Sole für NF-Rezirkulation
 
     BOX_W, BOX_H = 116, 76
@@ -231,7 +231,7 @@ def build_svg(res):
 
     # 5. Zielblöcke rechts: Produkt & Sole
     draw_sink(Y_PROD, 44, "Produkt", lab(row_name("P")), cls="sink")
-    draw_sink(Y_SOLE, 46, "Sole (Abfluss)", lab(row_name("B")), cls="sink")
+    draw_sink(Y_SOLE, 46, "Konzentrat", lab(row_name("B")), cls="sink")
 
     # 6. Kennzahlen-Leiste unten
     kpi_text = (
