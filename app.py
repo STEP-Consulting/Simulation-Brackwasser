@@ -233,6 +233,14 @@ with st.sidebar:
             disabled=druck_interp,
             help="Wird bei aktiver Druck-Interpolation aus dem Betriebsdruck abgeleitet.",
         )
+        nf_perm_prod_anteil = st.slider(
+            "NF-Permeat in Produktstrom (%)",
+            0.0, 100.0,
+            float(p_default.get("nf_perm_produkt_anteil", 0.0)),
+            5.0,
+            key="bw_nf_perm_prod_anteil",
+            help="0 % = gesamtes NF-Permeat in den Zulauf; 100 % = gesamtes NF-Permeat ins Produkt.",
+        )
         nf_modul = st.selectbox(
             "NF-Modul / Regression",
             ["A", "B"],
@@ -285,7 +293,6 @@ with st.sidebar:
         )
 
 
-# Parameterdictionary des Rechenkerns aufbauen
 p_basis = dict(p_default)
 p_basis.update(
     {
@@ -295,6 +302,7 @@ p_basis.update(
         "y_uo": float(y_uo),
         "y_nf": float(y_nf),
         "p_nf": float(p_nf),
+        "nf_perm_produkt_anteil": float(nf_perm_prod_anteil),
         "druck_interpolation": bool(druck_interp),
         "y_fcdi": float(y_fcdi),
         "eta_pumpe": float(eta_pumpe),
@@ -565,6 +573,7 @@ with tab_studie:
         "UO-Ausbeute (%)": ("y_uo", 30.0, 90.0, 5.0),
         "NF-Ausbeute (%)": ("y_nf", 20.0, 80.0, 5.0),
         "NF-Zulaufdruck (bar)": ("p_nf", 5.0, 30.0, 2.5),
+        "NF-Permeat in Produktstrom (%)": ("nf_perm_produkt_anteil", 0.0, 100.0, 10.0),
         "FCDI-Ausbeute (%)": ("y_fcdi", 50.0, 90.0, 5.0),
         "Rohwasser-TDS (mg/L)": ("tds_feed", 500.0, 15000.0, 500.0),
         "Rohwasser-Volumenstrom (m³/h)": ("v_feed", 1.0, 100.0, 5.0),
