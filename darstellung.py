@@ -246,7 +246,7 @@ def build_svg(res):
             cls="pipe",
             marker="url(#arrow)",
         )
-        add_text(x_fcdi + BOX_W / 2, BOX_Y + BOX_H + 16, f"Sole: {lab(s_brine)}", "small")
+        add_text(x_fcdi + BOX_W / 7, BOX_Y + BOX_H + 16, f"{lab(s_brine)}", "small")
     else:
         x_sole_turn = cur_x + 25
         ortho_path(
