@@ -173,7 +173,7 @@ def build_svg(res):
 
     cur_x = x_uo_out + 75
     ortho_path([(x_uo_out, BOX_Y + 56), (cur_x, BOX_Y + 56)])
-    add_text((x_uo_out + cur_x) / 2, BOX_Y + 82, f"{lab(s_uo_conc)}", "small")
+    add_text((x_uo_out + cur_x) / 2, BOX_Y + 95, f"{lab(s_uo_conc)}", "small")
 
     # 3. Optionale Nanofiltration (NF) mit Rückführung & Produkt-Beimischung
     if nf:
