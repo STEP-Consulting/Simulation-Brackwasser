@@ -99,6 +99,14 @@ st.markdown(
         margin-bottom: 5px;
     }
 
+    .svg-card {
+        background: #FFFFFF;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 14px;
+        overflow-x: auto;
+    }
+
     @media (max-width: 768px) {
         .block-container {
             padding-top: 1rem;
@@ -177,6 +185,12 @@ def check_password():
 def fmt_de(value, stellen=2):
     """Deutsches Zahlenformat."""
 
+    if dar is not None and hasattr(dar, "fmt_de"):
+        try:
+            return dar.fmt_de(value, stellen=stellen)
+        except Exception:
+            pass
+
     if value is None:
         return "–"
 
@@ -240,7 +254,6 @@ def sichere_berechnung(parameter):
         return None, "Ungültiger Parametersatz (kein Dictionary)."
 
     try:
-        # Sortiertes Tupel für stabiles Caching
         param_key = tuple(sorted(parameter.items()))
         ergebnis = simuliere_cached(param_key)
 
@@ -330,6 +343,24 @@ def sichere_vergleich(parameter):
     return normalisiere_vergleich(roh)
 
 
+def sicheres_svg(ergebnis):
+    """Erzeugt das Prozessfließbild über darstellung.build_svg() geschützt."""
+
+    if dar is None or not hasattr(dar, "build_svg"):
+        return None, "Modul 'darstellung.py' oder Funktion 'build_svg' nicht verfügbar."
+
+    if not isinstance(ergebnis, dict):
+        return None, "Kein gültiges Simulationsergebnis für das Fließbild vorhanden."
+
+    try:
+        svg_code = dar.build_svg(ergebnis)
+        if not isinstance(svg_code, str) or "<svg" not in svg_code:
+            return None, "build_svg() hat keinen gültigen SVG-String geliefert."
+        return svg_code, None
+    except Exception as exc:
+        return None, f"Fließbild konnte nicht gezeichnet werden: {exc}"
+
+
 def format_dataframe(df, spalten, stellen=2):
     """Numerische Tabellenspalten lesbar formatieren."""
 
@@ -380,19 +411,18 @@ def vergleiche_als_dataframe(vergleich_daten):
         if not isinstance(k, dict):
             k = {}
 
+        e_spez = k.get("e_spez") if isinstance(k.get("e_spez"), dict) else {}
+
         zeilen.append(
             {
                 "Variante": var_name,
                 "Status": "OK",
-                "Produktstrom (m³/h)": finde_wert(
-                    k, ["v_produkt", "q_produkt", "produktstrom_m3_h", "v_perm"]
-                ),
-                "Konzentratstrom (m³/h)": finde_wert(
-                    k, ["v_konzentrat", "q_konzentrat", "konzentratstrom_m3_h", "v_conc"]
-                ),
+                "Ausbeute (%)": finde_wert(k, ["ausbeute", "ausbeute_gesamt_pct"]),
+                "Produkt-TDS (mg/L)": finde_wert(k, ["tds_produkt", "produkt_tds_mg_l"]),
                 "Spez. Energie (kWh/m³)": finde_wert(
                     k, ["sec_kwh_m3", "spez_energie_kwh_m3", "e_spez", "sec"]
-                ),
+                )
+                or e_spez.get("gesamt"),
                 "Stromkosten (€/m³)": finde_wert(
                     k, ["stromkosten_eur_m3", "kosten_eur_m3", "c_strom_m3"]
                 ),
@@ -456,7 +486,8 @@ def baue_varianten_chart(vergleich_df):
     ziel_spalten = [
         col
         for col in [
-            "Produktstrom (m³/h)",
+            "Ausbeute (%)",
+            "Produkt-TDS (mg/L)",
             "Spez. Energie (kWh/m³)",
             "Stromkosten (€/m³)",
         ]
@@ -750,6 +781,7 @@ if fehler:
 
 kenn = res.get("kenn") if isinstance(res.get("kenn"), dict) else {}
 df = res.get("df") if isinstance(res.get("df"), pd.DataFrame) else pd.DataFrame()
+e_spez = kenn.get("e_spez") if isinstance(kenn.get("e_spez"), dict) else {}
 
 with st.spinner("Variantenvergleich wird berechnet ..."):
     vergleich = sichere_vergleich(p_basis)
@@ -783,20 +815,24 @@ with tab_einzel:
     k1, k2, k3, k4 = st.columns(4)
     metric_safe(
         k1,
-        "Produktstrom",
-        fmt_de(finde_wert(kenn, ["v_produkt", "q_produkt", "produktstrom_m3_h", "v_perm"]), 2),
-        "m³/h",
+        "Ausbeute gesamt",
+        fmt_de(finde_wert(kenn, ["ausbeute", "ausbeute_gesamt_pct"]), 1),
+        "%",
     )
     metric_safe(
         k2,
-        "Konzentratstrom",
-        fmt_de(finde_wert(kenn, ["v_konzentrat", "q_konzentrat", "konzentratstrom_m3_h", "v_conc"]), 2),
-        "m³/h",
+        "Produkt-TDS",
+        fmt_de(finde_wert(kenn, ["tds_produkt", "produkt_tds_mg_l"]), 1),
+        "mg/L",
     )
     metric_safe(
         k3,
-        "Spez. Energiebedarf",
-        fmt_de(finde_wert(kenn, ["sec_kwh_m3", "spez_energie_kwh_m3", "e_spez", "sec"]), 2),
+        "Spez. Energie",
+        fmt_de(
+            finde_wert(kenn, ["sec_kwh_m3", "spez_energie_kwh_m3", "sec"])
+            or e_spez.get("gesamt"),
+            2,
+        ),
         "kWh/m³",
     )
     metric_safe(
@@ -807,12 +843,22 @@ with tab_einzel:
     )
 
     st.divider()
+    st.subheader("Prozessfließbild")
+
+    svg_code, svg_fehler = sicheres_svg(res)
+    if svg_code:
+        st.markdown(
+            f'<div class="svg-card">{svg_code}</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.info(svg_fehler or "Kein Prozessfließbild verfügbar.")
+
+    st.divider()
 
     chart_stoff = baue_stoffstrom_chart(df)
     if chart_stoff is not None:
         st.plotly_chart(chart_stoff, use_container_width=True)
-    else:
-        st.info("Für das Diagramm wurden keine passenden numerischen Bilanzdaten gefunden.")
 
     with st.expander("Alle berechneten Kennzahlen anzeigen"):
         if kenn:
