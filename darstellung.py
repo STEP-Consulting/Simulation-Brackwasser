@@ -724,42 +724,6 @@ if not check_password():
     st.stop()
 
 
-# ============================================================
-# 4. KOPFBEREICH & BEDIENUNG
-# ============================================================
-
-st.markdown(
-    """
-    <div class="page-header">
-        <div class="section-label">Verfahrenssimulation</div>
-        <h1>Brackwasser-Aufbereitung</h1>
-        <p>
-            Simulation und Vergleich von Umkehrosmose (UO),
-            Nanofiltration (NF) und kapazitiver Deionisation (FCDI)
-        </p>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
-with st.expander("Bedienung und Modellübersicht"):
-    st.markdown(
-        """
-        ### Bedienung
-        1. Rohwasserparameter einstellen.
-        2. Anlagenkonzept auswählen.
-        3. Betriebsparameter anpassen.
-        4. Ergebnisse und Stoffstrombilanzen untersuchen.
-        5. Varianten vergleichen.
-
-        ### Anlagenkonzepte
-        - UO (Bestand)
-        - UO + NF
-        - UO + FCDI
-        - UO + NF + FCDI
-        """
-    )
-
 
 # ============================================================
 # 5. SIDEBAR
