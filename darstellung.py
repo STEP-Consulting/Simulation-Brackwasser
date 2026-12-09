@@ -2,6 +2,7 @@
 """Darstellungshilfen ohne Streamlit-/Plotly-Abhängigkeit (testbar): Zahlenformat und Prozessfließbild (SVG)."""
 from html import escape
 import numpy as np
+import pandas as pd
 
 
 def fmt_de(value, stellen=1):
@@ -9,22 +10,44 @@ def fmt_de(value, stellen=1):
     if value is None:
         return "–"
     try:
-        if not np.isfinite(float(value)):
+        val = float(value)
+        if not np.isfinite(val):
             return "–"
     except (TypeError, ValueError):
         return "–"
-    return f"{float(value):,.{stellen}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{val:,.{stellen}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _safe_float(value, default=0.0):
+    """Wandelt einen Wert sicher in float um."""
+    if value is None:
+        return default
+    try:
+        val = float(value)
+        return val if np.isfinite(val) else default
+    except (TypeError, ValueError):
+        return default
 
 
 def build_svg(res):
     """Prozessfließbild der gerechneten Variante mit Volumenströmen und TDS-Werten (Schwarz-Weiß)."""
-    p = res["parameter"]
-    d = res["df"].set_index("Strom")
-    k = res["kenn"]
+    if not isinstance(res, dict):
+        raise ValueError("Simulationsergebnis 'res' muss ein Dictionary sein.")
 
-    nf = bool(p["nf"])
-    fcdi = bool(p["fcdi"])
-    anteil_prod_pct = float(p.get("nf_perm_produkt_anteil", 0.0))
+    p = res.get("parameter")
+    if not isinstance(p, dict):
+        raise ValueError("Schlüssel 'parameter' fehlt oder ist ungültig.")
+
+    df_roh = res.get("df")
+    if not isinstance(df_roh, pd.DataFrame) or df_roh.empty or "Strom" not in df_roh.columns:
+        raise ValueError("Schlüssel 'df' muss ein nicht-leeres DataFrame mit Spalte 'Strom' sein.")
+
+    d = df_roh.drop_duplicates(subset=["Strom"], keep="first").set_index("Strom")
+    k = res.get("kenn") if isinstance(res.get("kenn"), dict) else {}
+
+    nf = bool(p.get("nf", False))
+    fcdi = bool(p.get("fcdi", False))
+    anteil_prod_pct = _safe_float(p.get("nf_perm_produkt_anteil", 0.0), 0.0)
 
     def row_name(prefix):
         matches = [n for n in d.index if str(n).startswith(prefix)]
@@ -37,8 +60,8 @@ def build_svg(res):
 
     def lab(stream_key):
         r = d.loc[stream_key]
-        vol = fmt_de(r["Volumenstrom (m³/h)"], 1)
-        tds = fmt_de(r["TDS (mg/L)"], 0)
+        vol = fmt_de(r.get("Volumenstrom (m³/h)"), 1)
+        tds = fmt_de(r.get("TDS (mg/L)"), 0)
         return f"{vol} m³/h · {tds} mg/L"
 
     # Layout-Konstanten
@@ -55,6 +78,7 @@ def build_svg(res):
     X_MIX = 165
     X_UO = 215
     X_SINK = 965
+    X_ARROW_END = X_SINK - 6
 
     parts = []
 
@@ -106,17 +130,16 @@ def build_svg(res):
 
     def draw_sink(y_center, h, title, val_text, cls="sink"):
         y_top = y_center - h / 2
-        SINK_W = 235
+        sink_w = 235
         parts.append(
-            f'<rect x="{X_SINK}" y="{y_top:.1f}" width="{SINK_W}" height="{h}" rx="7" class="{cls}"/>'
+            f'<rect x="{X_SINK}" y="{y_top:.1f}" width="{sink_w}" height="{h}" rx="7" class="{cls}"/>'
         )
-        add_text(X_SINK + SINK_W / 2, y_top + 18, title, "sink-title")
-        add_text(X_SINK + SINK_W / 2, y_top + 35, val_text, "small")
+        add_text(X_SINK + sink_w / 2, y_top + 18, title, "sink-title")
+        add_text(X_SINK + sink_w / 2, y_top + 35, val_text, "small")
 
     def draw_node(x, y):
         parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="4" class="node"/>')
 
-    # SVG-Header & Styles (rein Schwarz-Weiß / Graustufen)
     parts.append(
         f'<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 {W} {H}" '
         f'preserveAspectRatio="xMidYMid meet" role="img">'
@@ -148,8 +171,8 @@ def build_svg(res):
 
     # 1. Rohwasser-Eingang & Mischpunkt
     add_text(X_FEED_START, Y_MAIN - 16, "Rohwasser", "label", "start")
-    add_text(X_FEED_START, Y_MAIN + 2, f"{fmt_de(p['v_feed'], 1)} m³/h", "small", "start")
-    add_text(X_FEED_START, Y_MAIN + 16, f"{fmt_de(p['tds_feed'], 0)} mg/L TDS", "small", "start")
+    add_text(X_FEED_START, Y_MAIN + 2, f"{fmt_de(p.get('v_feed'), 1)} m³/h", "small", "start")
+    add_text(X_FEED_START, Y_MAIN + 16, f"{fmt_de(p.get('tds_feed'), 0)} mg/L TDS", "small", "start")
 
     ortho_path([(118, Y_MAIN), (X_MIX, Y_MAIN)], arrow=False)
     draw_node(X_MIX, Y_MAIN)
@@ -165,7 +188,7 @@ def build_svg(res):
 
     x_uo_out = X_UO + BOX_W
     ortho_path(
-        [(x_uo_out, BOX_Y + 18), (x_uo_out + 26, BOX_Y + 18), (x_uo_out + 26, Y_PROD), (X_SINK, Y_PROD)],
+        [(x_uo_out, BOX_Y + 18), (x_uo_out + 26, BOX_Y + 18), (x_uo_out + 26, Y_PROD), (X_ARROW_END, Y_PROD)],
         cls="pipe",
         marker="url(#arrow)",
     )
@@ -175,7 +198,7 @@ def build_svg(res):
     ortho_path([(x_uo_out, BOX_Y + 56), (cur_x, BOX_Y + 56)])
     add_text((x_uo_out + cur_x) / 2, BOX_Y + 95, f"{lab(s_uo_conc)}", "small")
 
-    # 3. Optionale Nanofiltration (NF) mit Rückführung & Produkt-Beimischung
+    # 3. Optionale Nanofiltration (NF)
     if nf:
         x_nf = cur_x
         draw_unit(x_nf, "NF", "Nanofiltration")
@@ -184,9 +207,8 @@ def build_svg(res):
         s_nf_conc = row_name("6")
 
         x_nf_mid = x_nf + BOX_W / 2
-        v_nf_feed = float(d.loc[s_nf_feed_key, "Volumenstrom (m³/h)"])
+        v_nf_feed = _safe_float(d.loc[s_nf_feed_key, "Volumenstrom (m³/h)"], 0.0)
 
-        # Rückführung in den Zulauf (untere Spur), falls ein Rückführstrom vorhanden ist
         if v_nf_feed > 0.001:
             ortho_path(
                 [(x_nf_mid, BOX_Y + BOX_H), (x_nf_mid, Y_RECIRC), (X_MIX, Y_RECIRC), (X_MIX, Y_MAIN + 5)],
@@ -200,9 +222,8 @@ def build_svg(res):
                 "small",
             )
 
-        # Gestrichelte Linie zum Produktstrom, wenn Anteil > 1 % und Beimischstrom vorhanden
         if anteil_prod_pct > 1.0 and s_nf_prod_key is not None:
-            v_nf_prod = float(d.loc[s_nf_prod_key, "Volumenstrom (m³/h)"])
+            v_nf_prod = _safe_float(d.loc[s_nf_prod_key, "Volumenstrom (m³/h)"], 0.0)
             if v_nf_prod > 0.001:
                 x_blend = x_nf + BOX_W + 18
                 ortho_path(
@@ -218,7 +239,6 @@ def build_svg(res):
                     "start",
                 )
 
-        # NF-Konzentrat weiter nach rechts
         x_nf_out = x_nf + BOX_W
         cur_x = x_nf_out + 100
         ortho_path([(x_nf_out, BOX_Y + 56), (cur_x, BOX_Y + 56)])
@@ -234,7 +254,7 @@ def build_svg(res):
         x_fcdi_out = x_fcdi + BOX_W
         x_dil_turn = x_fcdi_out + 24
         ortho_path(
-            [(x_fcdi_out, BOX_Y + 20), (x_dil_turn, BOX_Y + 20), (x_dil_turn, Y_PROD), (X_SINK, Y_PROD)],
+            [(x_fcdi_out, BOX_Y + 20), (x_dil_turn, BOX_Y + 20), (x_dil_turn, Y_PROD), (X_ARROW_END, Y_PROD)],
             cls="pipe",
             marker="url(#arrow)",
         )
@@ -242,15 +262,15 @@ def build_svg(res):
 
         x_sole_turn = x_fcdi_out + 46
         ortho_path(
-            [(x_fcdi_out, BOX_Y + 56), (x_sole_turn, BOX_Y + 56), (x_sole_turn, Y_SOLE), (X_SINK, Y_SOLE)],
+            [(x_fcdi_out, BOX_Y + 56), (x_sole_turn, BOX_Y + 56), (x_sole_turn, Y_SOLE), (X_ARROW_END, Y_SOLE)],
             cls="pipe",
             marker="url(#arrow)",
         )
-        add_text(x_fcdi + BOX_W , BOX_Y + BOX_H + 16, f"{lab(s_brine)}", "small")
+        add_text(x_fcdi + BOX_W / 2, BOX_Y + BOX_H + 16, f"{lab(s_brine)}", "small")
     else:
         x_sole_turn = cur_x + 25
         ortho_path(
-            [(cur_x, BOX_Y + 56), (x_sole_turn, BOX_Y + 56), (x_sole_turn, Y_SOLE), (X_SINK, Y_SOLE)],
+            [(cur_x, BOX_Y + 56), (x_sole_turn, BOX_Y + 56), (x_sole_turn, Y_SOLE), (X_ARROW_END, Y_SOLE)],
             cls="pipe",
             marker="url(#arrow)",
         )
@@ -260,10 +280,13 @@ def build_svg(res):
     draw_sink(Y_SOLE, 46, "Konzentrat", lab(row_name("B")), cls="sink")
 
     # 6. Kennzahlen-Leiste unten
+    e_spez = k.get("e_spez") if isinstance(k.get("e_spez"), dict) else {}
+    e_ges = e_spez.get("gesamt")
+
     kpi_text = (
-        f"Ausbeute gesamt: {fmt_de(k['ausbeute'], 1)} %   ·   "
-        f"Produkt-TDS: {fmt_de(k['tds_produkt'], 1)} mg/L   ·   "
-        f"Spez. Energie: {fmt_de(k['e_spez']['gesamt'], 2)} kWh/m³ Produkt"
+        f"Ausbeute gesamt: {fmt_de(k.get('ausbeute'), 1)} %   ·   "
+        f"Produkt-TDS: {fmt_de(k.get('tds_produkt'), 1)} mg/L   ·   "
+        f"Spez. Energie: {fmt_de(e_ges, 2)} kWh/m³ Produkt"
     )
     add_text(X_FEED_START, H - 14, kpi_text, "kpi", "start")
 
