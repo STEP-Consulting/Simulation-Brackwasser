@@ -19,7 +19,6 @@ import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
-import streamlit.components.v1 as components
 
 import simulation as sim
 
@@ -71,77 +70,6 @@ st.markdown(
         padding-bottom: 3rem;
     }
 
-    h1, h2, h3 {
-        color: var(--text);
-        letter-spacing: -0.035em;
-    }
-
-    h1 {
-        font-weight: 700;
-        font-size: 2.15rem;
-    }
-
-    h2 {
-        font-weight: 650;
-        font-size: 1.45rem;
-    }
-
-    h3 {
-        font-weight: 600;
-        font-size: 1.1rem;
-    }
-
-    [data-testid="stSidebar"] {
-        background: #FFFFFF;
-        border-right: 1px solid var(--border);
-    }
-
-    [data-testid="stSidebar"] h2,
-    [data-testid="stSidebar"] h3 {
-        color: var(--primary);
-    }
-
-    [data-testid="stMetric"] {
-        background: var(--surface);
-        border: 1px solid var(--border);
-        border-radius: 12px;
-        padding: 17px 18px;
-        box-shadow: 0 2px 7px rgba(24, 55, 70, 0.035);
-    }
-
-    [data-testid="stMetricLabel"] {
-        color: var(--muted);
-        font-size: 0.84rem;
-        font-weight: 500;
-    }
-
-    [data-testid="stMetricValue"] {
-        color: var(--primary);
-        font-size: 1.65rem;
-        font-weight: 700;
-    }
-
-    div[data-testid="stExpander"] {
-        background: #FFFFFF;
-        border: 1px solid var(--border);
-        border-radius: 11px;
-    }
-
-    div[data-testid="stTabs"] button {
-        font-weight: 600;
-    }
-
-    div[data-testid="stTabs"] button[aria-selected="true"] {
-        color: var(--primary);
-        border-bottom-color: var(--primary);
-    }
-
-    div[data-testid="stDataFrame"] {
-        border: 1px solid var(--border);
-        border-radius: 10px;
-        overflow: hidden;
-    }
-
     .page-header {
         background: linear-gradient(110deg, #EAF4F7 0%, #F7FAFB 75%);
         border: 1px solid #DCE9EE;
@@ -171,26 +99,6 @@ st.markdown(
         margin-bottom: 5px;
     }
 
-    .small-muted {
-        color: var(--muted);
-        font-size: 0.85rem;
-    }
-
-    div.stButton > button,
-    div.stDownloadButton > button {
-        border-radius: 9px;
-        font-weight: 600;
-    }
-
-    div.stButton > button[kind="primary"] {
-        background: var(--primary);
-        border-color: var(--primary);
-    }
-
-    hr {
-        border-color: var(--border);
-    }
-
     @media (max-width: 768px) {
         .block-container {
             padding-top: 1rem;
@@ -211,7 +119,7 @@ st.markdown(
 
 
 # ============================================================
-# 2. HILFSFUNKTIONEN
+# 2. HILFSFUNKTIONEN & CACHING
 # ============================================================
 
 def hole_passwort():
@@ -273,18 +181,16 @@ def fmt_de(value, stellen=2):
         return "–"
 
     try:
-        value = float(value)
-
-        if not np.isfinite(value):
+        num = float(value)
+        if not np.isfinite(num):
             return "–"
 
         return (
-            f"{value:,.{stellen}f}"
+            f"{num:,.{stellen}f}"
             .replace(",", "X")
             .replace(".", ",")
             .replace("X", ".")
         )
-
     except (TypeError, ValueError):
         return "–"
 
@@ -292,10 +198,7 @@ def fmt_de(value, stellen=2):
 def metric_safe(container, label, value, unit=""):
     """Kennzahl sicher anzeigen."""
 
-    container.metric(
-        label,
-        f"{value} {unit}".strip(),
-    )
+    container.metric(label, f"{value} {unit}".strip())
 
 
 def csv_export(df):
@@ -311,10 +214,9 @@ def csv_export(df):
 def aktive_stufen(variante):
     """Ermitteln, welche Verfahrensstufen aktiv sind."""
 
-    p = sim.mit_variante(
-        sim.standard_parameter(),
-        variante,
-    )
+    p = sim.mit_variante(sim.standard_parameter(), variante)
+    if not isinstance(p, dict):
+        p = {}
 
     return {
         "uo": True,
@@ -323,21 +225,30 @@ def aktive_stufen(variante):
     }
 
 
+@st.cache_data(show_spinner=False)
+def simuliere_cached(parameter_tuple):
+    """Gecachte Berechnung über ein serialisierbares Tupel."""
+
+    parameter = dict(parameter_tuple)
+    return sim.simuliere(parameter)
+
+
 def sichere_berechnung(parameter):
-    """Simulation mit verständlicher Fehlerbehandlung."""
+    """Simulation mit Typ- und Fehlerprüfung."""
+
+    if not isinstance(parameter, dict):
+        return None, "Ungültiger Parametersatz (kein Dictionary)."
 
     try:
-        ergebnis = sim.simuliere(parameter)
+        # Sortiertes Tupel für stabiles Caching
+        param_key = tuple(sorted(parameter.items()))
+        ergebnis = simuliere_cached(param_key)
 
-        if ergebnis is None:
-            raise ValueError(
-                "Der Rechenkern hat kein Ergebnis geliefert."
-            )
+        if not isinstance(ergebnis, dict):
+            return None, "Der Rechenkern hat kein gültiges Ergebnis-Dictionary geliefert."
 
         if "kenn" not in ergebnis or "df" not in ergebnis:
-            raise ValueError(
-                "Das Ergebnis enthält nicht die erwarteten Daten."
-            )
+            return None, "Das Ergebnis enthält nicht die erwarteten Schlüssel ('kenn', 'df')."
 
         return ergebnis, None
 
@@ -345,40 +256,234 @@ def sichere_berechnung(parameter):
         return None, str(exc)
 
 
-def sichere_vergleich(parameter):
-    """Varianten einzeln berechnen, damit Einzelfehler isoliert bleiben."""
+def normalisiere_vergleich(rohdaten):
+    """Stellt sicher, dass der Variantenvergleich immer als Dict[str, dict] vorliegt."""
 
+    if isinstance(rohdaten, dict):
+        sauber = {}
+        for var_name, eintrag in rohdaten.items():
+            if isinstance(eintrag, dict):
+                sauber[str(var_name)] = eintrag
+            else:
+                sauber[str(var_name)] = {
+                    "fehler": f"Ungültiger Varianteneintrag vom Typ '{type(eintrag).__name__}'.",
+                    "warnungen": [f"Ungültiger Varianteneintrag für '{var_name}'."],
+                }
+        return sauber
+
+    if isinstance(rohdaten, (list, tuple)):
+        sauber = {}
+        for idx, eintrag in enumerate(rohdaten):
+            if isinstance(eintrag, dict) and "Variante" in eintrag:
+                sauber[str(eintrag["Variante"])] = eintrag
+            elif (
+                isinstance(eintrag, (list, tuple))
+                and len(eintrag) == 2
+                and isinstance(eintrag[1], dict)
+            ):
+                sauber[str(eintrag[0])] = eintrag[1]
+            else:
+                sauber[f"Eintrag_{idx}"] = {
+                    "fehler": "Listeneintrag konnte nicht als Variante erkannt werden.",
+                    "warnungen": [],
+                }
+        return sauber
+
+    return {}
+
+
+@st.cache_data(show_spinner=False)
+def berechne_vergleich_cached(basis_tuple, varianten_namen):
+    """Varianten einzeln berechnen und immer ein sicheres Dict zurückgeben."""
+
+    basis = dict(basis_tuple)
     ergebnisse = {}
 
-    for name in sim.VARIANTEN.keys():
-        p_variante = sim.mit_variante(parameter, name)
+    for name in varianten_namen:
+        p_variante = sim.mit_variante(basis, name)
         ergebnis, fehler = sichere_berechnung(p_variante)
 
         if ergebnis is not None:
-            ergebnisse[name] = ergebnis
+            ergebnisse[str(name)] = ergebnis
         else:
-            ergebnisse[name] = {
-                "fehler": fehler,
-                "warnungen": [fehler],
+            ergebnisse[str(name)] = {
+                "fehler": fehler or "Unbekannter Fehler",
+                "warnungen": [fehler or "Unbekannter Fehler"],
             }
 
     return ergebnisse
 
 
+def sichere_vergleich(parameter):
+    """Öffentlicher Einstieg für den Variantenvergleich mit Typ-Garantie."""
+
+    if not isinstance(parameter, dict):
+        return {}
+
+    varianten_dict = getattr(sim, "VARIANTEN", None)
+    if not isinstance(varianten_dict, dict):
+        return {}
+
+    basis_key = tuple(sorted(parameter.items()))
+    varianten_namen = tuple(varianten_dict.keys())
+    roh = berechne_vergleich_cached(basis_key, varianten_namen)
+    return normalisiere_vergleich(roh)
+
+
 def format_dataframe(df, spalten, stellen=2):
     """Numerische Tabellenspalten lesbar formatieren."""
 
-    result = df.copy()
+    if not isinstance(df, pd.DataFrame):
+        return pd.DataFrame()
 
+    result = df.copy()
     for col in spalten:
         if col in result.columns:
             result[col] = result[col].map(
-                lambda x: fmt_de(x, stellen)
-                if pd.notna(x)
-                else "–"
+                lambda x: fmt_de(x, stellen) if pd.notna(x) else "–"
             )
-
     return result
+
+
+def finde_wert(mapping, kandidaten):
+    """Sucht den ersten vorhandenen, nicht-leeren Wert in einem Dict."""
+
+    if not isinstance(mapping, dict):
+        return None
+
+    for key in kandidaten:
+        if key in mapping and mapping[key] is not None:
+            return mapping[key]
+    return None
+
+
+def vergleiche_als_dataframe(vergleich_daten):
+    """Wandelt einen abgesicherten Variantenvergleich in ein DataFrame um."""
+
+    gesichert = normalisiere_vergleich(vergleich_daten)
+    zeilen = []
+
+    for var_name, eintrag in gesichert.items():
+        if not isinstance(eintrag, dict):
+            continue
+
+        if "fehler" in eintrag:
+            zeilen.append(
+                {
+                    "Variante": var_name,
+                    "Status": f"Fehler: {eintrag['fehler']}",
+                }
+            )
+            continue
+
+        k = eintrag.get("kenn")
+        if not isinstance(k, dict):
+            k = {}
+
+        zeilen.append(
+            {
+                "Variante": var_name,
+                "Status": "OK",
+                "Produktstrom (m³/h)": finde_wert(
+                    k, ["v_produkt", "q_produkt", "produktstrom_m3_h", "v_perm"]
+                ),
+                "Konzentratstrom (m³/h)": finde_wert(
+                    k, ["v_konzentrat", "q_konzentrat", "konzentratstrom_m3_h", "v_conc"]
+                ),
+                "Spez. Energie (kWh/m³)": finde_wert(
+                    k, ["sec_kwh_m3", "spez_energie_kwh_m3", "e_spez", "sec"]
+                ),
+                "Stromkosten (€/m³)": finde_wert(
+                    k, ["stromkosten_eur_m3", "kosten_eur_m3", "c_strom_m3"]
+                ),
+            }
+        )
+
+    return pd.DataFrame(zeilen)
+
+
+def baue_stoffstrom_chart(dataframe):
+    """Erstellt ein Diagramm aus numerischen Spalten der Bilanz-Tabelle."""
+
+    if not isinstance(dataframe, pd.DataFrame) or dataframe.empty:
+        return None
+
+    num_cols = list(dataframe.select_dtypes(include=[np.number]).columns)
+    if not num_cols:
+        return None
+
+    cat_cols = [c for c in dataframe.columns if c not in num_cols]
+    y_cols = num_cols[:4]
+
+    if cat_cols:
+        fig = px.bar(
+            dataframe,
+            x=cat_cols[0],
+            y=y_cols,
+            barmode="group",
+            title="Bilanz- und Stromgrößen",
+        )
+    else:
+        fig = px.line(
+            dataframe,
+            y=y_cols,
+            markers=True,
+            title="Verlauf der numerischen Bilanzgrößen",
+        )
+
+    fig.update_layout(
+        plot_bgcolor="#FFFFFF",
+        paper_bgcolor="#FFFFFF",
+        margin=dict(t=45, r=20, b=35, l=20),
+        legend_title_text="",
+    )
+    return fig
+
+
+def baue_varianten_chart(vergleich_df):
+    """Erstellt ein Balkendiagramm zum Variantenvergleich."""
+
+    if not isinstance(vergleich_df, pd.DataFrame) or vergleich_df.empty:
+        return None
+
+    if "Status" not in vergleich_df.columns or "Variante" not in vergleich_df.columns:
+        return None
+
+    ok_df = vergleich_df[vergleich_df["Status"] == "OK"].copy()
+    if ok_df.empty:
+        return None
+
+    ziel_spalten = [
+        col
+        for col in [
+            "Produktstrom (m³/h)",
+            "Spez. Energie (kWh/m³)",
+            "Stromkosten (€/m³)",
+        ]
+        if col in ok_df.columns and pd.to_numeric(ok_df[col], errors="coerce").notna().any()
+    ]
+
+    if not ziel_spalten:
+        return None
+
+    fig = go.Figure()
+    for col in ziel_spalten:
+        fig.add_trace(
+            go.Bar(
+                name=col,
+                x=ok_df["Variante"],
+                y=pd.to_numeric(ok_df[col], errors="coerce"),
+            )
+        )
+
+    fig.update_layout(
+        barmode="group",
+        title="Variantenvergleich ausgewählter Kennzahlen",
+        plot_bgcolor="#FFFFFF",
+        paper_bgcolor="#FFFFFF",
+        margin=dict(t=45, r=20, b=35, l=20),
+    )
+    return fig
 
 
 # ============================================================
@@ -408,29 +513,20 @@ st.markdown(
 )
 
 with st.expander("Bedienung und Modellübersicht"):
-
     st.markdown(
         """
         ### Bedienung
-
         1. Rohwasserparameter einstellen.
         2. Anlagenkonzept auswählen.
         3. Betriebsparameter anpassen.
         4. Ergebnisse und Stoffstrombilanzen untersuchen.
-        5. Varianten vergleichen oder Parameterstudien durchführen.
+        5. Varianten vergleichen.
 
         ### Anlagenkonzepte
-
         - UO (Bestand)
         - UO + NF
         - UO + FCDI
         - UO + NF + FCDI
-
-        Die Berechnung verwendet die im Rechenkern hinterlegten
-        Regressionsmodelle und Stoffbilanzgleichungen.
-
-        Ergebnisse außerhalb der Modellgültigkeitsbereiche
-        sind entsprechend zu bewerten.
         """
     )
 
@@ -442,33 +538,22 @@ with st.expander("Bedienung und Modellübersicht"):
 p_default = sim.standard_parameter()
 varianten = list(sim.VARIANTEN.keys())
 
-if p_default["variante"] not in varianten:
+if p_default.get("variante") not in varianten:
     raise ValueError(
         "Die Standardvariante aus simulation.py ist nicht in "
         "sim.VARIANTEN enthalten."
     )
 
-
 with st.sidebar:
-
     st.header("Simulationseingaben")
 
-    if st.button(
-        "Standardwerte wiederherstellen",
-        use_container_width=True,
-    ):
+    if st.button("Standardwerte wiederherstellen", use_container_width=True):
         for key in list(st.session_state.keys()):
             if key.startswith("bw_"):
                 del st.session_state[key]
-
         st.rerun()
 
-    # --------------------------------------------------------
-    # Anlagenkonzept
-    # --------------------------------------------------------
-
     st.subheader("Anlagenkonzept")
-
     variante = st.selectbox(
         "Anlagenvariante",
         varianten,
@@ -477,28 +562,20 @@ with st.sidebar:
     )
 
     aktiv = aktive_stufen(variante)
-
     st.caption(
         "Aktive Stufen: "
         + " · ".join(
-            [
-                name
-                for name, ist_aktiv in [
-                    ("UO", aktiv["uo"]),
-                    ("NF", aktiv["nf"]),
-                    ("FCDI", aktiv["fcdi"]),
-                ]
-                if ist_aktiv
+            name
+            for name, ist_aktiv in [
+                ("UO", aktiv["uo"]),
+                ("NF", aktiv["nf"]),
+                ("FCDI", aktiv["fcdi"]),
             ]
+            if ist_aktiv
         )
     )
 
-    # --------------------------------------------------------
-    # Rohwasser
-    # --------------------------------------------------------
-
     st.subheader("Rohwasser")
-
     v_feed = st.number_input(
         "Rohwasser-Volumenstrom (m³/h)",
         min_value=0.1,
@@ -507,7 +584,6 @@ with st.sidebar:
         step=0.5,
         key="bw_v_feed",
     )
-
     tds_feed = st.number_input(
         "Rohwasser-TDS (mg/L)",
         min_value=1.0,
@@ -516,7 +592,6 @@ with st.sidebar:
         step=100.0,
         key="bw_tds_feed",
     )
-
     so4_feed = st.number_input(
         "Rohwasser-Sulfat (mg/L)",
         min_value=0.0,
@@ -526,12 +601,7 @@ with st.sidebar:
         key="bw_so4_feed",
     )
 
-    # --------------------------------------------------------
-    # UO
-    # --------------------------------------------------------
-
     with st.expander("UO – Umkehrosmose", expanded=True):
-
         y_uo = st.slider(
             "UO-Ausbeute (%)",
             1.0,
@@ -541,28 +611,13 @@ with st.sidebar:
             key="bw_y_uo",
         )
 
-    # --------------------------------------------------------
-    # NF
-    # --------------------------------------------------------
-
-    with st.expander(
-        "NF – Nanofiltration",
-        expanded=aktiv["nf"],
-    ):
-
+    with st.expander("NF – Nanofiltration", expanded=aktiv["nf"]):
         druck_interp = st.checkbox(
             "Druck-Interpolation verwenden",
-            value=bool(
-                p_default.get("druck_interpolation", False)
-            ),
+            value=bool(p_default.get("druck_interpolation", False)),
             key="bw_druck_interp",
-            help=(
-                "Druckabhängige NF-Kennwerte werden aus "
-                "den hinterlegten Messpunkten abgeleitet."
-            ),
             disabled=not aktiv["nf"],
         )
-
         p_nf = st.number_input(
             "NF-Zulaufdruck (bar)",
             min_value=0.0,
@@ -572,7 +627,6 @@ with st.sidebar:
             key="bw_p_nf",
             disabled=not aktiv["nf"],
         )
-
         y_nf = st.slider(
             "NF-Ausbeute (%)",
             1.0,
@@ -582,57 +636,32 @@ with st.sidebar:
             key="bw_y_nf",
             disabled=(not aktiv["nf"] or druck_interp),
         )
-
         nf_perm_prod_anteil = st.slider(
             "NF-Permeat im Produktstrom (%)",
             0.0,
             100.0,
-            float(
-                p_default.get(
-                    "nf_perm_produkt_anteil",
-                    0.0,
-                )
-            ),
+            float(p_default.get("nf_perm_produkt_anteil", 0.0)),
             5.0,
             key="bw_nf_perm_prod_anteil",
             disabled=not aktiv["nf"],
-            help=(
-                "0 % bedeutet vollständige Rückführung in den Zulauf. "
-                "100 % bedeutet vollständige Einleitung ins Produkt."
-            ),
         )
-
         nf_modul = st.selectbox(
             "NF-Modul / Regression",
             ["A", "B"],
-            index=0 if p_default["nf_modul"] == "A" else 1,
+            index=0 if p_default.get("nf_modul", "A") == "A" else 1,
             key="bw_nf_modul",
             disabled=not aktiv["nf"],
         )
-
         nf_energie_basis = st.selectbox(
             "Bezugsbasis NF-Energie",
             ["zulauf", "permeat"],
-            index=[
-                "zulauf",
-                "permeat",
-            ].index(p_default["nf_energie_basis"]),
-            format_func=lambda x: (
-                "NF-Zulauf" if x == "zulauf" else "NF-Permeat"
-            ),
+            index=["zulauf", "permeat"].index(p_default.get("nf_energie_basis", "zulauf")),
+            format_func=lambda x: "NF-Zulauf" if x == "zulauf" else "NF-Permeat",
             key="bw_nf_energie_basis",
             disabled=not aktiv["nf"],
         )
 
-    # --------------------------------------------------------
-    # FCDI
-    # --------------------------------------------------------
-
-    with st.expander(
-        "FCDI – kapazitive Deionisation",
-        expanded=aktiv["fcdi"],
-    ):
-
+    with st.expander("FCDI – kapazitive Deionisation", expanded=aktiv["fcdi"]):
         y_fcdi = st.slider(
             "FCDI-Ausbeute (%)",
             1.0,
@@ -643,24 +672,18 @@ with st.sidebar:
             disabled=not aktiv["fcdi"],
         )
 
-    # --------------------------------------------------------
-    # Energie und Modell
-    # --------------------------------------------------------
-
-    with st.expander(
-        "Energie, Bilanzierung und Modell",
-        expanded=False,
-    ):
-
-        eta_pumpe = st.slider(
-            "Pumpenwirkungsgrad (%)",
-            10,
-            100,
-            int(round(p_default["eta_pumpe"] * 100)),
-            1,
-            key="bw_eta_pumpe",
-        ) / 100.0
-
+    with st.expander("Energie, Bilanzierung und Modell", expanded=False):
+        eta_pumpe = (
+            st.slider(
+                "Pumpenwirkungsgrad (%)",
+                10,
+                100,
+                int(round(float(p_default["eta_pumpe"]) * 100)),
+                1,
+                key="bw_eta_pumpe",
+            )
+            / 100.0
+        )
         strompreis = st.number_input(
             "Strompreis (€/kWh)",
             min_value=0.0,
@@ -670,18 +693,14 @@ with st.sidebar:
             format="%.3f",
             key="bw_strompreis",
         )
-
         bilanz_modus = st.selectbox(
             "Bilanzierungsmodus",
             ["korrekt", "excel"],
             format_func=lambda x: (
-                "Physikalisch konsistent"
-                if x == "korrekt"
-                else "Excel-Nachrechnung"
+                "Physikalisch konsistent" if x == "korrekt" else "Excel-Nachrechnung"
             ),
             key="bw_bilanz_modus",
         )
-
         range_modus = st.selectbox(
             "Umgang mit Modellgrenzen",
             ["extrapolieren", "streng"],
@@ -695,11 +714,10 @@ with st.sidebar:
 
 
 # ============================================================
-# 6. PARAMETER ZUSAMMENSTELLEN
+# 6. PARAMETER & BERECHNUNG
 # ============================================================
 
 p_basis = dict(p_default)
-
 p_basis.update(
     {
         "variante": variante,
@@ -721,181 +739,29 @@ p_basis.update(
     }
 )
 
-p_einzel = sim.mit_variante(
-    p_basis,
-    variante,
-)
-
-
-# ============================================================
-# 7. BERECHNUNG
-# ============================================================
+p_einzel = sim.mit_variante(p_basis, variante)
 
 with st.spinner("Simulation wird berechnet ..."):
     res, fehler = sichere_berechnung(p_einzel)
 
 if fehler:
-    st.error("Die Simulation konnte nicht berechnet werden.")
-    st.exception(RuntimeError(fehler))
+    st.error(f"Die Simulation konnte nicht berechnet werden: {fehler}")
     st.stop()
 
-kenn = res["kenn"]
-df = res["df"]
+kenn = res.get("kenn") if isinstance(res.get("kenn"), dict) else {}
+df = res.get("df") if isinstance(res.get("df"), pd.DataFrame) else pd.DataFrame()
 
-# ============================================================
-# 8. HILFSFUNKTIONEN FÜR DIE ERGEBNISDARSTELLUNG
-# ============================================================
-
-def finde_wert(mapping, kandidaten):
-    """Sucht den ersten vorhandenen Schlüssel in einem Dict."""
-
-    if not isinstance(mapping, dict):
-        return None
-
-    for key in kandidaten:
-        if key in mapping and mapping[key] is not None:
-            return mapping[key]
-
-    return None
-
-
-def vergleiche_als_dataframe(vergleich_dict):
-    """Wandelt den Variantenvergleich in eine übersichtliche Tabelle um."""
-
-    zeilen = []
-
-    for var_name, eintrag in vergleich_dict.items():
-        if not isinstance(eintrag, dict):
-            continue
-
-        if "fehler" in eintrag:
-            zeilen.append(
-                {
-                    "Variante": var_name,
-                    "Status": f"Fehler: {eintrag['fehler']}",
-                }
-            )
-            continue
-
-        k = eintrag.get("kenn", {})
-        zeilen.append(
-            {
-                "Variante": var_name,
-                "Status": "OK",
-                "Produktstrom (m³/h)": finde_wert(
-                    k, ["v_produkt", "q_produkt", "produktstrom_m3_h", "v_perm"]
-                ),
-                "Konzentratstrom (m³/h)": finde_wert(
-                    k, ["v_konzentrat", "q_konzentrat", "konzentratstrom_m3_h", "v_conc"]
-                ),
-                "Spez. Energie (kWh/m³)": finde_wert(
-                    k, ["sec_kwh_m3", "spez_energie_kwh_m3", "e_spez", "sec"]
-                ),
-                "Stromkosten (€/m³)": finde_wert(
-                    k, ["stromkosten_eur_m3", "kosten_eur_m3", "c_strom_m3"]
-                ),
-                "Gesamtrückhaltung TDS (%)": finde_wert(
-                    k, ["rueckhaltung_tds_pct", "tds_rejection_pct", "rückhaltung_tds"]
-                ),
-            }
-        )
-
-    return pd.DataFrame(zeilen)
-
-
-def baue_stoffstrom_chart(dataframe):
-    """Erstellt ein Plotly-Diagramm für Volumenströme oder Stoffströme."""
-
-    if not isinstance(dataframe, pd.DataFrame) or dataframe.empty:
-        return None
-
-    numerische_spalten = [
-        c for c in dataframe.select_dtypes(include=[np.number]).columns
-    ]
-    if not numerische_spalten:
-        return None
-
-    kategorie_spalten = [
-        c for c in dataframe.columns if c not in numerische_spalten
-    ]
-
-    if kategorie_spalten:
-        x_col = kategorie_spalten[0]
-        y_cols = numerische_spalten[:4]
-        fig = px.bar(
-            dataframe,
-            x=x_col,
-            y=y_cols,
-            barmode="group",
-            title="Bilanz- und Stromgrößen im Überblick",
-        )
-    else:
-        fig = px.line(
-            dataframe,
-            y=numerische_spalten[:4],
-            markers=True,
-            title="Verlauf der numerischen Bilanzgrößen",
-        )
-
-    fig.update_layout(
-        plot_bgcolor="#FFFFFF",
-        paper_bgcolor="#FFFFFF",
-        margin=dict(t=45, r=20, b=35, l=20),
-        legend_title_text="",
-    )
-    return fig
-
-
-def baue_varianten_chart(vergleich_df):
-    """Erstellt ein Balkendiagramm zum Vergleich der Varianten."""
-
-    if not isinstance(vergleich_df, pd.DataFrame) or vergleich_df.empty:
-        return None
-
-    ok_df = vergleich_df[vergleich_df["Status"] == "OK"].copy()
-    if ok_df.empty:
-        return None
-
-    ziel_spalten = [
-        col
-        for col in [
-            "Produktstrom (m³/h)",
-            "Spez. Energie (kWh/m³)",
-            "Stromkosten (€/m³)",
-        ]
-        if col in ok_df.columns and ok_df[col].notna().any()
-    ]
-
-    if not ziel_spalten:
-        return None
-
-    fig = go.Figure()
-    for col in ziel_spalten:
-        fig.add_trace(
-            go.Bar(
-                name=col,
-                x=ok_df["Variante"],
-                y=ok_df[col],
-            )
-        )
-
-    fig.update_layout(
-        barmode="group",
-        title="Variantenvergleich ausgewählter Kennzahlen",
-        plot_bgcolor="#FFFFFF",
-        paper_bgcolor="#FFFFFF",
-        margin=dict(t=45, r=20, b=35, l=20),
-    )
-    return fig
+with st.spinner("Variantenvergleich wird berechnet ..."):
+    vergleich = sichere_vergleich(p_basis)
 
 
 # ============================================================
-# 9. ERGEBNISDARSTELLUNG (TABS, KENNZAHLEN, CHARTS, EXPORT)
+# 7. ERGEBNISDARSTELLUNG
 # ============================================================
 
 warnungen = []
-if isinstance(res, dict) and isinstance(res.get("warnungen"), list):
-    warnungen.extend(res["warnungen"])
+if isinstance(res.get("warnungen"), list):
+    warnungen.extend(str(w) for w in res["warnungen"])
 
 for var_name, eintrag in vergleich.items():
     if isinstance(eintrag, dict) and isinstance(eintrag.get("warnungen"), list):
@@ -908,37 +774,37 @@ if warnungen:
             st.warning(w)
 
 tab_einzel, tab_vergleich, tab_daten = st.tabs(
-    [
-        "Einzelauswertung",
-        "Variantenvergleich",
-        "Bilanzdaten & Export",
-    ]
+    ["Einzelauswertung", "Variantenvergleich", "Bilanzdaten & Export"]
 )
 
-# ------------------------------------------------------------
-# Tab 1: Einzelauswertung
-# ------------------------------------------------------------
 with tab_einzel:
     st.subheader(f"Kennzahlen – Variante: {variante}")
 
-    v_prod = finde_wert(
-        kenn, ["v_produkt", "q_produkt", "produktstrom_m3_h", "v_perm"]
-    )
-    v_konz = finde_wert(
-        kenn, ["v_konzentrat", "q_konzentrat", "konzentratstrom_m3_h", "v_conc"]
-    )
-    sec_val = finde_wert(
-        kenn, ["sec_kwh_m3", "spez_energie_kwh_m3", "e_spez", "sec"]
-    )
-    kosten_val = finde_wert(
-        kenn, ["stromkosten_eur_m3", "kosten_eur_m3", "c_strom_m3"]
-    )
-
     k1, k2, k3, k4 = st.columns(4)
-    metric_safe(k1, "Produktstrom", fmt_de(v_prod, 2), "m³/h")
-    metric_safe(k2, "Konzentratstrom", fmt_de(v_konz, 2), "m³/h")
-    metric_safe(k3, "Spez. Energiebedarf", fmt_de(sec_val, 2), "kWh/m³")
-    metric_safe(k4, "Spez. Stromkosten", fmt_de(kosten_val, 3), "€/m³")
+    metric_safe(
+        k1,
+        "Produktstrom",
+        fmt_de(finde_wert(kenn, ["v_produkt", "q_produkt", "produktstrom_m3_h", "v_perm"]), 2),
+        "m³/h",
+    )
+    metric_safe(
+        k2,
+        "Konzentratstrom",
+        fmt_de(finde_wert(kenn, ["v_konzentrat", "q_konzentrat", "konzentratstrom_m3_h", "v_conc"]), 2),
+        "m³/h",
+    )
+    metric_safe(
+        k3,
+        "Spez. Energiebedarf",
+        fmt_de(finde_wert(kenn, ["sec_kwh_m3", "spez_energie_kwh_m3", "e_spez", "sec"]), 2),
+        "kWh/m³",
+    )
+    metric_safe(
+        k4,
+        "Spez. Stromkosten",
+        fmt_de(finde_wert(kenn, ["stromkosten_eur_m3", "kosten_eur_m3", "c_strom_m3"]), 3),
+        "€/m³",
+    )
 
     st.divider()
 
@@ -948,12 +814,12 @@ with tab_einzel:
     else:
         st.info("Für das Diagramm wurden keine passenden numerischen Bilanzdaten gefunden.")
 
-    with st.expander("Alle berechneten Kennzahlen (`kenn`) anzeigen"):
-        if isinstance(kenn, dict) and kenn:
+    with st.expander("Alle berechneten Kennzahlen anzeigen"):
+        if kenn:
             kenn_df = pd.DataFrame(
                 [
                     {
-                        "Kennzahl": k,
+                        "Kennzahl": str(k),
                         "Wert": fmt_de(v, 4) if isinstance(v, (int, float, np.number)) else str(v),
                     }
                     for k, v in kenn.items()
@@ -963,9 +829,6 @@ with tab_einzel:
         else:
             st.info("Keine Kennzahlen vorhanden.")
 
-# ------------------------------------------------------------
-# Tab 2: Variantenvergleich
-# ------------------------------------------------------------
 with tab_vergleich:
     st.subheader("Vergleich aller Anlagenvarianten")
 
@@ -984,13 +847,10 @@ with tab_vergleich:
             hide_index=True,
         )
 
-# ------------------------------------------------------------
-# Tab 3: Bilanzdaten & Export
-# ------------------------------------------------------------
 with tab_daten:
     st.subheader("Bilanz-Tabelle und CSV-Export")
 
-    if isinstance(df, pd.DataFrame) and not df.empty:
+    if not df.empty:
         st.dataframe(df, use_container_width=True)
         st.download_button(
             label="Bilanzdaten als CSV herunterladen",
@@ -1001,6 +861,3 @@ with tab_daten:
         )
     else:
         st.info("Keine Tabellendaten (`df`) zur Anzeige vorhanden.")
-
-with st.spinner("Variantenvergleich wird berechnet ..."):
-    vergleich = sichere_vergleich(p_basis)
