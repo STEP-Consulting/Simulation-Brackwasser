@@ -742,5 +742,265 @@ if fehler:
 kenn = res["kenn"]
 df = res["df"]
 
+# ============================================================
+# 8. HILFSFUNKTIONEN FÜR DIE ERGEBNISDARSTELLUNG
+# ============================================================
+
+def finde_wert(mapping, kandidaten):
+    """Sucht den ersten vorhandenen Schlüssel in einem Dict."""
+
+    if not isinstance(mapping, dict):
+        return None
+
+    for key in kandidaten:
+        if key in mapping and mapping[key] is not None:
+            return mapping[key]
+
+    return None
+
+
+def vergleiche_als_dataframe(vergleich_dict):
+    """Wandelt den Variantenvergleich in eine übersichtliche Tabelle um."""
+
+    zeilen = []
+
+    for var_name, eintrag in vergleich_dict.items():
+        if not isinstance(eintrag, dict):
+            continue
+
+        if "fehler" in eintrag:
+            zeilen.append(
+                {
+                    "Variante": var_name,
+                    "Status": f"Fehler: {eintrag['fehler']}",
+                }
+            )
+            continue
+
+        k = eintrag.get("kenn", {})
+        zeilen.append(
+            {
+                "Variante": var_name,
+                "Status": "OK",
+                "Produktstrom (m³/h)": finde_wert(
+                    k, ["v_produkt", "q_produkt", "produktstrom_m3_h", "v_perm"]
+                ),
+                "Konzentratstrom (m³/h)": finde_wert(
+                    k, ["v_konzentrat", "q_konzentrat", "konzentratstrom_m3_h", "v_conc"]
+                ),
+                "Spez. Energie (kWh/m³)": finde_wert(
+                    k, ["sec_kwh_m3", "spez_energie_kwh_m3", "e_spez", "sec"]
+                ),
+                "Stromkosten (€/m³)": finde_wert(
+                    k, ["stromkosten_eur_m3", "kosten_eur_m3", "c_strom_m3"]
+                ),
+                "Gesamtrückhaltung TDS (%)": finde_wert(
+                    k, ["rueckhaltung_tds_pct", "tds_rejection_pct", "rückhaltung_tds"]
+                ),
+            }
+        )
+
+    return pd.DataFrame(zeilen)
+
+
+def baue_stoffstrom_chart(dataframe):
+    """Erstellt ein Plotly-Diagramm für Volumenströme oder Stoffströme."""
+
+    if not isinstance(dataframe, pd.DataFrame) or dataframe.empty:
+        return None
+
+    numerische_spalten = [
+        c for c in dataframe.select_dtypes(include=[np.number]).columns
+    ]
+    if not numerische_spalten:
+        return None
+
+    kategorie_spalten = [
+        c for c in dataframe.columns if c not in numerische_spalten
+    ]
+
+    if kategorie_spalten:
+        x_col = kategorie_spalten[0]
+        y_cols = numerische_spalten[:4]
+        fig = px.bar(
+            dataframe,
+            x=x_col,
+            y=y_cols,
+            barmode="group",
+            title="Bilanz- und Stromgrößen im Überblick",
+        )
+    else:
+        fig = px.line(
+            dataframe,
+            y=numerische_spalten[:4],
+            markers=True,
+            title="Verlauf der numerischen Bilanzgrößen",
+        )
+
+    fig.update_layout(
+        plot_bgcolor="#FFFFFF",
+        paper_bgcolor="#FFFFFF",
+        margin=dict(t=45, r=20, b=35, l=20),
+        legend_title_text="",
+    )
+    return fig
+
+
+def baue_varianten_chart(vergleich_df):
+    """Erstellt ein Balkendiagramm zum Vergleich der Varianten."""
+
+    if not isinstance(vergleich_df, pd.DataFrame) or vergleich_df.empty:
+        return None
+
+    ok_df = vergleich_df[vergleich_df["Status"] == "OK"].copy()
+    if ok_df.empty:
+        return None
+
+    ziel_spalten = [
+        col
+        for col in [
+            "Produktstrom (m³/h)",
+            "Spez. Energie (kWh/m³)",
+            "Stromkosten (€/m³)",
+        ]
+        if col in ok_df.columns and ok_df[col].notna().any()
+    ]
+
+    if not ziel_spalten:
+        return None
+
+    fig = go.Figure()
+    for col in ziel_spalten:
+        fig.add_trace(
+            go.Bar(
+                name=col,
+                x=ok_df["Variante"],
+                y=ok_df[col],
+            )
+        )
+
+    fig.update_layout(
+        barmode="group",
+        title="Variantenvergleich ausgewählter Kennzahlen",
+        plot_bgcolor="#FFFFFF",
+        paper_bgcolor="#FFFFFF",
+        margin=dict(t=45, r=20, b=35, l=20),
+    )
+    return fig
+
+
+# ============================================================
+# 9. ERGEBNISDARSTELLUNG (TABS, KENNZAHLEN, CHARTS, EXPORT)
+# ============================================================
+
+warnungen = []
+if isinstance(res, dict) and isinstance(res.get("warnungen"), list):
+    warnungen.extend(res["warnungen"])
+
+for var_name, eintrag in vergleich.items():
+    if isinstance(eintrag, dict) and isinstance(eintrag.get("warnungen"), list):
+        for w in eintrag["warnungen"]:
+            warnungen.append(f"{var_name}: {w}")
+
+if warnungen:
+    with st.expander(f"Hinweise und Modellwarnungen ({len(warnungen)})", expanded=False):
+        for w in warnungen:
+            st.warning(w)
+
+tab_einzel, tab_vergleich, tab_daten = st.tabs(
+    [
+        "Einzelauswertung",
+        "Variantenvergleich",
+        "Bilanzdaten & Export",
+    ]
+)
+
+# ------------------------------------------------------------
+# Tab 1: Einzelauswertung
+# ------------------------------------------------------------
+with tab_einzel:
+    st.subheader(f"Kennzahlen – Variante: {variante}")
+
+    v_prod = finde_wert(
+        kenn, ["v_produkt", "q_produkt", "produktstrom_m3_h", "v_perm"]
+    )
+    v_konz = finde_wert(
+        kenn, ["v_konzentrat", "q_konzentrat", "konzentratstrom_m3_h", "v_conc"]
+    )
+    sec_val = finde_wert(
+        kenn, ["sec_kwh_m3", "spez_energie_kwh_m3", "e_spez", "sec"]
+    )
+    kosten_val = finde_wert(
+        kenn, ["stromkosten_eur_m3", "kosten_eur_m3", "c_strom_m3"]
+    )
+
+    k1, k2, k3, k4 = st.columns(4)
+    metric_safe(k1, "Produktstrom", fmt_de(v_prod, 2), "m³/h")
+    metric_safe(k2, "Konzentratstrom", fmt_de(v_konz, 2), "m³/h")
+    metric_safe(k3, "Spez. Energiebedarf", fmt_de(sec_val, 2), "kWh/m³")
+    metric_safe(k4, "Spez. Stromkosten", fmt_de(kosten_val, 3), "€/m³")
+
+    st.divider()
+
+    chart_stoff = baue_stoffstrom_chart(df)
+    if chart_stoff is not None:
+        st.plotly_chart(chart_stoff, use_container_width=True)
+    else:
+        st.info("Für das Diagramm wurden keine passenden numerischen Bilanzdaten gefunden.")
+
+    with st.expander("Alle berechneten Kennzahlen (`kenn`) anzeigen"):
+        if isinstance(kenn, dict) and kenn:
+            kenn_df = pd.DataFrame(
+                [
+                    {
+                        "Kennzahl": k,
+                        "Wert": fmt_de(v, 4) if isinstance(v, (int, float, np.number)) else str(v),
+                    }
+                    for k, v in kenn.items()
+                ]
+            )
+            st.dataframe(kenn_df, use_container_width=True, hide_index=True)
+        else:
+            st.info("Keine Kennzahlen vorhanden.")
+
+# ------------------------------------------------------------
+# Tab 2: Variantenvergleich
+# ------------------------------------------------------------
+with tab_vergleich:
+    st.subheader("Vergleich aller Anlagenvarianten")
+
+    v_df = vergleiche_als_dataframe(vergleich)
+    if v_df.empty:
+        st.info("Keine Vergleichsdaten verfügbar.")
+    else:
+        chart_var = baue_varianten_chart(v_df)
+        if chart_var is not None:
+            st.plotly_chart(chart_var, use_container_width=True)
+
+        num_cols = [c for c in v_df.columns if c not in ("Variante", "Status")]
+        st.dataframe(
+            format_dataframe(v_df, num_cols, stellen=2),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+# ------------------------------------------------------------
+# Tab 3: Bilanzdaten & Export
+# ------------------------------------------------------------
+with tab_daten:
+    st.subheader("Bilanz-Tabelle und CSV-Export")
+
+    if isinstance(df, pd.DataFrame) and not df.empty:
+        st.dataframe(df, use_container_width=True)
+        st.download_button(
+            label="Bilanzdaten als CSV herunterladen",
+            data=csv_export(df),
+            file_name=f"brackwasser_{variante.lower().replace(' ', '_')}.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+    else:
+        st.info("Keine Tabellendaten (`df`) zur Anzeige vorhanden.")
+
 with st.spinner("Variantenvergleich wird berechnet ..."):
     vergleich = sichere_vergleich(p_basis)
