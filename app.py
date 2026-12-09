@@ -13,7 +13,7 @@ Start:
 
 from html import escape
 import hmac
-import importlib
+import json
 import os
 
 import numpy as np
@@ -24,20 +24,17 @@ import streamlit as st
 
 import simulation as sim
 
-
-def lade_darstellung():
-    """Lädt darstellung.py sicher und gibt (modul, fehlertext) zurück."""
-    try:
-        mod = importlib.import_module("darstellung")
-        mod = importlib.reload(mod)
-        if not hasattr(mod, "build_svg"):
-            return None, "In 'darstellung.py' fehlt die Funktion 'build_svg'."
-        return mod, None
-    except Exception as exc:
-        return None, f"'darstellung.py' konnte nicht geladen werden: {exc}"
-
-
-dar, dar_import_fehler = lade_darstellung()
+try:
+    import darstellung as dar
+except Exception as exc:
+    dar = None
+    dar_import_fehler = f"'darstellung.py' konnte nicht geladen werden: {exc}"
+else:
+    dar_import_fehler = (
+        None
+        if hasattr(dar, "build_svg")
+        else "In 'darstellung.py' fehlt die Funktion 'build_svg'."
+    )
 
 
 # ============================================================
@@ -199,7 +196,7 @@ def check_password():
 
     with st.form("login_form"):
         pwd = st.text_input("Passwort", type="password")
-        submitted = st.form_submit_button("Anmelden", use_container_width=True)
+        submitted = st.form_submit_button("Anmelden", width="stretch")
 
     if submitted:
         if hmac.compare_digest(pwd.encode("utf-8"), soll.encode("utf-8")):
@@ -238,6 +235,11 @@ def _safe_float(value, default=0.0):
         return val if np.isfinite(val) else default
     except (TypeError, ValueError):
         return default
+
+
+def _param_key(parameter):
+    """Erzeugt einen stabilen, JSON-basierten Cache-Schlüssel."""
+    return json.dumps(parameter, sort_keys=True, default=str)
 
 
 def build_svg_fallback(res):
@@ -530,9 +532,9 @@ def aktive_stufen(variante):
 
 
 @st.cache_data(show_spinner=False)
-def simuliere_cached(parameter_tuple):
-    """Gecachte Berechnung über ein serialisierbares Tupel."""
-    return sim.simuliere(dict(parameter_tuple))
+def simuliere_cached(param_json):
+    """Gecachte Berechnung über einen JSON-Schlüssel."""
+    return sim.simuliere(json.loads(param_json))
 
 
 def sichere_berechnung(parameter):
@@ -540,8 +542,7 @@ def sichere_berechnung(parameter):
     if not isinstance(parameter, dict):
         return None, "Ungültiger Parametersatz (kein Dictionary)."
     try:
-        param_key = tuple(sorted(parameter.items()))
-        ergebnis = simuliere_cached(param_key)
+        ergebnis = simuliere_cached(_param_key(parameter))
         if not isinstance(ergebnis, dict):
             return None, "Der Rechenkern hat kein gültiges Ergebnis-Dictionary geliefert."
         if "kenn" not in ergebnis or "df" not in ergebnis:
@@ -587,9 +588,9 @@ def normalisiere_vergleich(rohdaten):
 
 
 @st.cache_data(show_spinner=False)
-def berechne_vergleich_cached(basis_tuple, varianten_namen):
+def berechne_vergleich_cached(basis_json, varianten_namen):
     """Varianten einzeln berechnen und immer ein sicheres Dict zurückgeben."""
-    basis = dict(basis_tuple)
+    basis = json.loads(basis_json)
     ergebnisse = {}
     for name in varianten_namen:
         p_variante = sim.mit_variante(basis, name)
@@ -611,9 +612,8 @@ def sichere_vergleich(parameter):
     varianten_dict = getattr(sim, "VARIANTEN", None)
     if not isinstance(varianten_dict, dict):
         return {}
-    basis_key = tuple(sorted(parameter.items()))
     varianten_namen = tuple(varianten_dict.keys())
-    roh = berechne_vergleich_cached(basis_key, varianten_namen)
+    roh = berechne_vergleich_cached(_param_key(parameter), varianten_namen)
     return normalisiere_vergleich(roh)
 
 
@@ -815,7 +815,7 @@ with st.expander("Bedienung und Modellübersicht"):
 with st.sidebar:
     st.header("Simulationseingaben")
 
-    if st.button("Standardwerte wiederherstellen", use_container_width=True):
+    if st.button("Standardwerte wiederherstellen", width="stretch"):
         for key in list(st.session_state.keys()):
             if key.startswith("bw_"):
                 del st.session_state[key]
@@ -1104,7 +1104,7 @@ with tab_einzel:
 
     chart_stoff = baue_stoffstrom_chart(df)
     if chart_stoff is not None:
-        st.plotly_chart(chart_stoff, use_container_width=True)
+        st.plotly_chart(chart_stoff, width="stretch")
 
     with st.expander("Alle berechneten Kennzahlen anzeigen"):
         if kenn:
@@ -1117,7 +1117,7 @@ with tab_einzel:
                     for k, v in kenn.items()
                 ]
             )
-            st.dataframe(kenn_df, use_container_width=True, hide_index=True)
+            st.dataframe(kenn_df, width="stretch", hide_index=True)
         else:
             st.info("Keine Kennzahlen vorhanden.")
 
@@ -1130,12 +1130,12 @@ with tab_vergleich:
     else:
         chart_var = baue_varianten_chart(v_df)
         if chart_var is not None:
-            st.plotly_chart(chart_var, use_container_width=True)
+            st.plotly_chart(chart_var, width="stretch")
 
         num_cols = [c for c in v_df.columns if c not in ("Variante", "Status")]
         st.dataframe(
             format_dataframe(v_df, num_cols, stellen=2),
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
         )
 
@@ -1143,13 +1143,13 @@ with tab_daten:
     st.subheader("Bilanz-Tabelle und CSV-Export")
 
     if not df.empty:
-        st.dataframe(df, use_container_width=True)
+        st.dataframe(df, width="stretch")
         st.download_button(
             label="Bilanzdaten als CSV herunterladen",
             data=csv_export(df),
             file_name=f"brackwasser_{variante.lower().replace(' ', '_')}.csv",
             mime="text/csv",
-            use_container_width=True,
+            width="stretch",
         )
     else:
         st.info("Keine Tabellendaten (`df`) zur Anzeige vorhanden.")
