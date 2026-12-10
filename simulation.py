@@ -61,7 +61,7 @@ DATEN = {
     },
 }
 
-# Mess-/Zustandsproben bei 8 bar (Reihenfolge der Proben: Permeat, Feed, Permeat Feed)
+# Mess-/Zustandsproben bei 8 bar 
 NF_8BAR_PROBEN = [
     {
         "probe": "Permeat",
