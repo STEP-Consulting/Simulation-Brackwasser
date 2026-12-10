@@ -1027,7 +1027,6 @@ if warnungen:
         for w in warnungen:
             st.write(f"- {w}")
 
-st.subheader("Kennzahlen")
 spez_kosten_eur = hole_spez_kosten_eur_m3(kenn, strompreis)
 spez_kosten_ct = _safe_float(kenn.get("energiekosten_ct_m3"), default=np.nan)
 
@@ -1042,41 +1041,39 @@ st.caption(
     f"bei {fmt_de(strompreis, 2)} €/kWh Strompreis."
 )
 
-st.divider()
+tab_bilanz, tab_vergleich = st.tabs(["Bilanz & Stoffströme", "Variantenvergleich"])
 
-st.subheader("Stoffstrom- und Bilanzübersicht")
-if not df.empty:
-    df_anzeige = format_dataframe(
-        df,
-        ["Volumenstrom (m³/h)", "TDS (mg/L)", "Sulfat (mg/L)", "TDS-Fracht (g/h)"],
-        stellen=2,
-    )
-    st.dataframe(df_anzeige, use_container_width=True, hide_index=True)
-    st.download_button(
-        label="Bilanz als CSV herunterladen",
-        data=csv_export(df),
-        file_name="bilanz_brackwasser.csv",
-        mime="text/csv",
-    )
-    stoff_fig = baue_stoffstrom_chart(df)
-    if stoff_fig is not None:
-        st.plotly_chart(stoff_fig, use_container_width=True)
-else:
-    st.info("Keine Bilanzdaten verfügbar.")
+with tab_bilanz:
+    if not df.empty:
+        df_anzeige = format_dataframe(
+            df,
+            ["Volumenstrom (m³/h)", "TDS (mg/L)", "Sulfat (mg/L)", "TDS-Fracht (g/h)"],
+            stellen=2,
+        )
+        st.dataframe(df_anzeige, use_container_width=True, hide_index=True)
+        st.download_button(
+            label="Bilanz als CSV herunterladen",
+            data=csv_export(df),
+            file_name="bilanz_brackwasser.csv",
+            mime="text/csv",
+        )
+        stoff_fig = baue_stoffstrom_chart(df)
+        if stoff_fig is not None:
+            st.plotly_chart(stoff_fig, use_container_width=True)
+    else:
+        st.info("Keine Bilanzdaten verfügbar.")
 
-st.divider()
-
-st.subheader("Variantenvergleich")
-vergleich_df = vergleiche_als_dataframe(vergleich)
-if not vergleich_df.empty:
-    vergleich_anzeige = format_dataframe(
-        vergleich_df,
-        ["Ausbeute (%)", "Produkt-TDS (mg/L)", "Spez. Energie (kWh/m³)", "Stromkosten (€/m³)"],
-        stellen=2,
-    )
-    st.dataframe(vergleich_anzeige, use_container_width=True, hide_index=True)
-    var_fig = baue_varianten_chart(vergleich_df)
-    if var_fig is not None:
-        st.plotly_chart(var_fig, use_container_width=True)
-else:
-    st.info("Kein Variantenvergleich verfügbar.")
+with tab_vergleich:
+    vergleich_df = vergleiche_als_dataframe(vergleich)
+    if not vergleich_df.empty:
+        vergleich_anzeige = format_dataframe(
+            vergleich_df,
+            ["Ausbeute (%)", "Produkt-TDS (mg/L)", "Spez. Energie (kWh/m³)", "Stromkosten (€/m³)"],
+            stellen=2,
+        )
+        st.dataframe(vergleich_anzeige, use_container_width=True, hide_index=True)
+        var_fig = baue_varianten_chart(vergleich_df)
+        if var_fig is not None:
+            st.plotly_chart(var_fig, use_container_width=True)
+    else:
+        st.info("Kein Variantenvergleich verfügbar.")
