@@ -13,7 +13,7 @@ Start:
 
 from html import escape
 import hmac
-import json
+import importlib
 import os
 
 import numpy as np
@@ -24,17 +24,20 @@ import streamlit as st
 
 import simulation as sim
 
-try:
-    import darstellung as dar
-except Exception as exc:
-    dar = None
-    dar_import_fehler = f"'darstellung.py' konnte nicht geladen werden: {exc}"
-else:
-    dar_import_fehler = (
-        None
-        if hasattr(dar, "build_svg")
-        else "In 'darstellung.py' fehlt die Funktion 'build_svg'."
-    )
+
+def lade_darstellung():
+    """Lädt darstellung.py sicher und gibt (modul, fehlertext) zurück."""
+    try:
+        mod = importlib.import_module("darstellung")
+        mod = importlib.reload(mod)
+        if not hasattr(mod, "build_svg"):
+            return None, "In 'darstellung.py' fehlt die Funktion 'build_svg'."
+        return mod, None
+    except Exception as exc:
+        return None, f"'darstellung.py' konnte nicht geladen werden: {exc}"
+
+
+dar, dar_import_fehler = lade_darstellung()
 
 
 # ============================================================
@@ -84,46 +87,19 @@ st.markdown(
         border: 1px solid #DCE9EE;
         border-radius: 16px;
         padding: 25px 29px;
-        margin-bottom: 18px;
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-    }
-
-    .page-header-main {
-        max-width: 780px;
+        margin-bottom: 24px;
     }
 
     .page-header h1 {
         margin: 0;
         color: #174D63;
         font-size: 2rem;
-        line-height: 1.15;
     }
 
     .page-header p {
         color: #617985;
         margin: 7px 0 0 0;
         font-size: 0.98rem;
-    }
-
-    .page-header-badges {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-    }
-
-    .header-badge {
-        background: #FFFFFF;
-        border: 1px solid #D3E4EB;
-        color: #174D63;
-        border-radius: 999px;
-        padding: 6px 12px;
-        font-size: 0.84rem;
-        font-weight: 600;
-        white-space: nowrap;
     }
 
     .section-label {
@@ -196,7 +172,7 @@ def check_password():
 
     with st.form("login_form"):
         pwd = st.text_input("Passwort", type="password")
-        submitted = st.form_submit_button("Anmelden", width="stretch")
+        submitted = st.form_submit_button("Anmelden", use_container_width=True)
 
     if submitted:
         if hmac.compare_digest(pwd.encode("utf-8"), soll.encode("utf-8")):
@@ -235,11 +211,6 @@ def _safe_float(value, default=0.0):
         return val if np.isfinite(val) else default
     except (TypeError, ValueError):
         return default
-
-
-def _param_key(parameter):
-    """Erzeugt einen stabilen, JSON-basierten Cache-Schlüssel."""
-    return json.dumps(parameter, sort_keys=True, default=str)
 
 
 def build_svg_fallback(res):
@@ -532,9 +503,9 @@ def aktive_stufen(variante):
 
 
 @st.cache_data(show_spinner=False)
-def simuliere_cached(param_json):
-    """Gecachte Berechnung über einen JSON-Schlüssel."""
-    return sim.simuliere(json.loads(param_json))
+def simuliere_cached(parameter_tuple):
+    """Gecachte Berechnung über ein serialisierbares Tupel."""
+    return sim.simuliere(dict(parameter_tuple))
 
 
 def sichere_berechnung(parameter):
@@ -542,7 +513,8 @@ def sichere_berechnung(parameter):
     if not isinstance(parameter, dict):
         return None, "Ungültiger Parametersatz (kein Dictionary)."
     try:
-        ergebnis = simuliere_cached(_param_key(parameter))
+        param_key = tuple(sorted(parameter.items()))
+        ergebnis = simuliere_cached(param_key)
         if not isinstance(ergebnis, dict):
             return None, "Der Rechenkern hat kein gültiges Ergebnis-Dictionary geliefert."
         if "kenn" not in ergebnis or "df" not in ergebnis:
@@ -588,9 +560,9 @@ def normalisiere_vergleich(rohdaten):
 
 
 @st.cache_data(show_spinner=False)
-def berechne_vergleich_cached(basis_json, varianten_namen):
+def berechne_vergleich_cached(basis_tuple, varianten_namen):
     """Varianten einzeln berechnen und immer ein sicheres Dict zurückgeben."""
-    basis = json.loads(basis_json)
+    basis = dict(basis_tuple)
     ergebnisse = {}
     for name in varianten_namen:
         p_variante = sim.mit_variante(basis, name)
@@ -612,8 +584,9 @@ def sichere_vergleich(parameter):
     varianten_dict = getattr(sim, "VARIANTEN", None)
     if not isinstance(varianten_dict, dict):
         return {}
+    basis_key = tuple(sorted(parameter.items()))
     varianten_namen = tuple(varianten_dict.keys())
-    roh = berechne_vergleich_cached(_param_key(parameter), varianten_namen)
+    roh = berechne_vergleich_cached(basis_key, varianten_namen)
     return normalisiere_vergleich(roh)
 
 
@@ -640,6 +613,26 @@ def finde_wert(mapping, kandidaten):
     return None
 
 
+def hole_spez_kosten_eur_m3(kenn_dict, strompreis_val=None):
+    """Gibt spezifische Energiekosten in €/m³ zurück (aus energiekosten_ct_m3 oder e_spez * Strompreis)."""
+    if not isinstance(kenn_dict, dict):
+        return np.nan
+
+    ct_wert = kenn_dict.get("energiekosten_ct_m3")
+    if ct_wert is not None:
+        val = _safe_float(ct_wert, default=np.nan)
+        return val / 100.0 if np.isfinite(val) else np.nan
+
+    e_spez = kenn_dict.get("e_spez")
+    if isinstance(e_spez, dict) and e_spez.get("gesamt") is not None and strompreis_val is not None:
+        sec = _safe_float(e_spez.get("gesamt"), default=np.nan)
+        preis = _safe_float(strompreis_val, default=np.nan)
+        if np.isfinite(sec) and np.isfinite(preis):
+            return sec * preis
+
+    return np.nan
+
+
 def vergleiche_als_dataframe(vergleich_daten):
     """Wandelt einen abgesicherten Variantenvergleich in ein DataFrame um."""
     gesichert = normalisiere_vergleich(vergleich_daten)
@@ -652,6 +645,11 @@ def vergleiche_als_dataframe(vergleich_daten):
             continue
         k = eintrag.get("kenn") if isinstance(eintrag.get("kenn"), dict) else {}
         e_spez = k.get("e_spez") if isinstance(k.get("e_spez"), dict) else {}
+        var_preis = (
+            eintrag.get("parameter", {}).get("strompreis")
+            if isinstance(eintrag.get("parameter"), dict)
+            else None
+        )
         zeilen.append(
             {
                 "Variante": var_name,
@@ -662,9 +660,7 @@ def vergleiche_als_dataframe(vergleich_daten):
                     k, ["sec_kwh_m3", "spez_energie_kwh_m3", "sec"]
                 )
                 or e_spez.get("gesamt"),
-                "Stromkosten (€/m³)": finde_wert(
-                    k, ["stromkosten_eur_m3", "kosten_eur_m3", "c_strom_m3"]
-                ),
+                "Stromkosten (€/m³)": hole_spez_kosten_eur_m3(k, var_preis),
             }
         )
     return pd.DataFrame(zeilen)
@@ -752,7 +748,23 @@ if not check_password():
 
 
 # ============================================================
-# 4. KOPFBEREICH (HEADER) & BEDIENUNG
+# 4. HEADER
+# ============================================================
+
+st.markdown(
+    """
+    <div class="page-header">
+        <div class="section-label">Verfahrenstechnische Simulation</div>
+        <h1>Brackwasser-Aufbereitung</h1>
+        <p>Simulation und Variantenvergleich für UO, Nanofiltration (NF) und kapazitive Deionisation (FCDI)</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# ============================================================
+# 5. SIDEBAR
 # ============================================================
 
 p_default = sim.standard_parameter()
@@ -764,58 +776,10 @@ if p_default.get("variante") not in varianten:
         "sim.VARIANTEN enthalten."
     )
 
-aktuelle_variante = st.session_state.get("bw_variante", p_default["variante"])
-aktueller_tds = st.session_state.get("bw_tds_feed", p_default["tds_feed"])
-aktueller_feed = st.session_state.get("bw_v_feed", p_default["v_feed"])
-
-st.markdown(
-    f"""
-    <div class="page-header">
-        <div class="page-header-main">
-            <div class="section-label">Verfahrenssimulation</div>
-            <h1>Brackwasser-Aufbereitung</h1>
-            <p>
-                Simulation und Vergleich von Umkehrosmose (UO),
-                Nanofiltration (NF) und kapazitiver Deionisation (FCDI)
-            </p>
-        </div>
-        <div class="page-header-badges">
-            <span class="header-badge">Variante: {escape(str(aktuelle_variante))}</span>
-            <span class="header-badge">Zulauf: {escape(fmt_de(aktueller_feed, 1))} m³/h</span>
-            <span class="header-badge">Rohwasser-TDS: {escape(fmt_de(aktueller_tds, 0))} mg/L</span>
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
-with st.expander("Bedienung und Modellübersicht"):
-    st.markdown(
-        """
-        ### Bedienung
-        1. Rohwasserparameter einstellen.
-        2. Anlagenkonzept auswählen.
-        3. Betriebsparameter anpassen.
-        4. Ergebnisse und Stoffstrombilanzen untersuchen.
-        5. Varianten vergleichen.
-
-        ### Anlagenkonzepte
-        - UO (Bestand)
-        - UO + NF
-        - UO + FCDI
-        - UO + NF + FCDI
-        """
-    )
-
-
-# ============================================================
-# 5. SIDEBAR
-# ============================================================
-
 with st.sidebar:
     st.header("Simulationseingaben")
 
-    if st.button("Standardwerte wiederherstellen", width="stretch"):
+    if st.button("Standardwerte wiederherstellen", use_container_width=True):
         for key in list(st.session_state.keys()):
             if key.startswith("bw_"):
                 del st.session_state[key]
@@ -1061,95 +1025,58 @@ for var_name, eintrag in vergleich.items():
 if warnungen:
     with st.expander(f"Hinweise und Modellwarnungen ({len(warnungen)})", expanded=False):
         for w in warnungen:
-            st.warning(w)
+            st.write(f"- {w}")
 
-tab_einzel, tab_vergleich, tab_daten = st.tabs(
-    ["Einzelauswertung", "Variantenvergleich", "Bilanzdaten & Export"]
+st.subheader("Kennzahlen")
+spez_kosten_eur = hole_spez_kosten_eur_m3(kenn, strompreis)
+spez_kosten_ct = _safe_float(kenn.get("energiekosten_ct_m3"), default=np.nan)
+
+c1, c2, c3, c4 = st.columns(4)
+metric_safe(c1, "Ausbeute gesamt", fmt_de(kenn.get("ausbeute"), 1), "%")
+metric_safe(c2, "Produkt-TDS", fmt_de(kenn.get("tds_produkt"), 1), "mg/L")
+metric_safe(c3, "Spez. Energie", fmt_de(e_spez.get("gesamt"), 2), "kWh/m³")
+metric_safe(c4, "Spez. Kosten", fmt_de(spez_kosten_eur, 3), "€/m³")
+
+st.caption(
+    f"Spezifische Energiekosten: {fmt_de(spez_kosten_ct, 1)} ct/m³ Produktwasser "
+    f"bei {fmt_de(strompreis, 2)} €/kWh Strompreis."
 )
 
-with tab_einzel:
-    st.subheader(f"Kennzahlen – Variante: {variante}")
+st.divider()
 
-    k1, k2, k3, k4 = st.columns(4)
-    metric_safe(
-        k1,
-        "Ausbeute gesamt",
-        fmt_de(finde_wert(kenn, ["ausbeute", "ausbeute_gesamt_pct"]), 1),
-        "%",
+st.subheader("Stoffstrom- und Bilanzübersicht")
+if not df.empty:
+    df_anzeige = format_dataframe(
+        df,
+        ["Volumenstrom (m³/h)", "TDS (mg/L)", "Sulfat (mg/L)", "TDS-Fracht (g/h)"],
+        stellen=2,
     )
-    metric_safe(
-        k2,
-        "Produkt-TDS",
-        fmt_de(finde_wert(kenn, ["tds_produkt", "produkt_tds_mg_l"]), 1),
-        "mg/L",
+    st.dataframe(df_anzeige, use_container_width=True, hide_index=True)
+    st.download_button(
+        label="Bilanz als CSV herunterladen",
+        data=csv_export(df),
+        file_name="bilanz_brackwasser.csv",
+        mime="text/csv",
     )
-    metric_safe(
-        k3,
-        "Spez. Energie",
-        fmt_de(
-            finde_wert(kenn, ["sec_kwh_m3", "spez_energie_kwh_m3", "sec"])
-            or e_spez.get("gesamt"),
-            2,
-        ),
-        "kWh/m³",
+    stoff_fig = baue_stoffstrom_chart(df)
+    if stoff_fig is not None:
+        st.plotly_chart(stoff_fig, use_container_width=True)
+else:
+    st.info("Keine Bilanzdaten verfügbar.")
+
+st.divider()
+
+st.subheader("Variantenvergleich")
+vergleich_df = vergleiche_als_dataframe(vergleich)
+if not vergleich_df.empty:
+    vergleich_anzeige = format_dataframe(
+        vergleich_df,
+        ["Ausbeute (%)", "Produkt-TDS (mg/L)", "Spez. Energie (kWh/m³)", "Stromkosten (€/m³)"],
+        stellen=2,
     )
-    metric_safe(
-        k4,
-        "Spez. Stromkosten",
-        fmt_de(finde_wert(kenn, ["stromkosten_eur_m3", "kosten_eur_m3", "c_strom_m3"]), 3),
-        "€/m³",
-    )
-
-    st.divider()
-
-    chart_stoff = baue_stoffstrom_chart(df)
-    if chart_stoff is not None:
-        st.plotly_chart(chart_stoff, width="stretch")
-
-    with st.expander("Alle berechneten Kennzahlen anzeigen"):
-        if kenn:
-            kenn_df = pd.DataFrame(
-                [
-                    {
-                        "Kennzahl": str(k),
-                        "Wert": fmt_de(v, 4) if isinstance(v, (int, float, np.number)) else str(v),
-                    }
-                    for k, v in kenn.items()
-                ]
-            )
-            st.dataframe(kenn_df, width="stretch", hide_index=True)
-        else:
-            st.info("Keine Kennzahlen vorhanden.")
-
-with tab_vergleich:
-    st.subheader("Vergleich aller Anlagenvarianten")
-
-    v_df = vergleiche_als_dataframe(vergleich)
-    if v_df.empty:
-        st.info("Keine Vergleichsdaten verfügbar.")
-    else:
-        chart_var = baue_varianten_chart(v_df)
-        if chart_var is not None:
-            st.plotly_chart(chart_var, width="stretch")
-
-        num_cols = [c for c in v_df.columns if c not in ("Variante", "Status")]
-        st.dataframe(
-            format_dataframe(v_df, num_cols, stellen=2),
-            width="stretch",
-            hide_index=True,
-        )
-
-with tab_daten:
-    st.subheader("Bilanz-Tabelle und CSV-Export")
-
-    if not df.empty:
-        st.dataframe(df, width="stretch")
-        st.download_button(
-            label="Bilanzdaten als CSV herunterladen",
-            data=csv_export(df),
-            file_name=f"brackwasser_{variante.lower().replace(' ', '_')}.csv",
-            mime="text/csv",
-            width="stretch",
-        )
-    else:
-        st.info("Keine Tabellendaten (`df`) zur Anzeige vorhanden.")
+    st.dataframe(vergleich_anzeige, use_container_width=True, hide_index=True)
+    var_fig = baue_varianten_chart(vergleich_df)
+    if var_fig is not None:
+        st.plotly_chart(var_fig, use_container_width=True)
+else:
+    st.info("Kein Variantenvergleich verfügbar.")
