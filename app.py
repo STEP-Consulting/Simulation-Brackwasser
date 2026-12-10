@@ -25,6 +25,20 @@ import streamlit as st
 import simulation as sim
 
 
+def lade_darstellung():
+    """Lädt darstellung.py sicher und gibt (modul, fehlertext) zurück."""
+    try:
+        mod = importlib.import_module("darstellung")
+        mod = importlib.reload(mod)
+        if not hasattr(mod, "build_svg"):
+            return None, "In 'darstellung.py' fehlt die Funktion 'build_svg'."
+        return mod, None
+    except Exception as exc:
+        return None, f"'darstellung.py' konnte nicht geladen werden: {exc}"
+
+
+dar, dar_import_fehler = lade_darstellung()
+
 
 # ============================================================
 # 1. SEITENKONFIGURATION UND DESIGN
