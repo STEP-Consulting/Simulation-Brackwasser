@@ -910,12 +910,6 @@ with st.sidebar:
         )
 
     with st.expander("NF – Nanofiltration", expanded=aktiv["nf"]):
-        druck_interp = st.checkbox(
-            "Druck-Interpolation verwenden",
-            value=bool(p_default.get("druck_interpolation", False)),
-            key="bw_druck_interp",
-            disabled=not aktiv["nf"],
-        )
         p_nf = st.number_input(
             "NF-Zulaufdruck (bar)",
             min_value=6.0,
@@ -932,7 +926,7 @@ with st.sidebar:
             value=_clamp(p_default["y_nf"], 45.0, 95.0),
             step=1.0,
             key="bw_y_nf",
-            disabled=(not aktiv["nf"] or druck_interp),
+            disabled=not aktiv["nf"],
         )
         nf_perm_prod_anteil = st.slider(
             "NF-Permeat im Produktstrom (%)",
@@ -1027,7 +1021,6 @@ p_basis.update(
         "y_nf": float(y_nf),
         "p_nf": float(p_nf),
         "nf_perm_produkt_anteil": float(nf_perm_prod_anteil),
-        "druck_interpolation": bool(druck_interp),
         "y_fcdi": float(y_fcdi),
         "eta_pumpe": float(eta_pumpe),
         "nf_modul": nf_modul,
