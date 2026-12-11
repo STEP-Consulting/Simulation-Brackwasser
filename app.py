@@ -666,30 +666,90 @@ def vergleiche_als_dataframe(vergleich_daten):
     return pd.DataFrame(zeilen)
 
 
-def baue_stoffstrom_chart(dataframe):
-    """Erstellt ein Diagramm aus numerischen Spalten der Bilanz-Tabelle."""
+def _finde_x_spalte(df, num_cols):
+    for cand in ("Strom", "Stoffstrom", "Stream", "Bezeichnung", "Name", "Stufe"):
+        if cand in df.columns:
+            return cand
+    cat_cols = [c for c in df.columns if c not in num_cols]
+    return cat_cols[0] if cat_cols else None
+
+
+def _waehle_spalten(df, num_cols, schluesselwoerter):
+    treffer = []
+    for col in num_cols:
+        low = str(col).lower()
+        if "fracht" in low:
+            continue
+        if any(kw in low for kw in schluesselwoerter):
+            treffer.append(col)
+    return treffer
+
+
+def baue_volumenstrom_chart(dataframe):
+    """Erstellt ein Diagramm für Volumenströme (ohne Fracht oder Konzentrationen)."""
     if not isinstance(dataframe, pd.DataFrame) or dataframe.empty:
         return None
     num_cols = list(dataframe.select_dtypes(include=[np.number]).columns)
-    if not num_cols:
+    vol_cols = _waehle_spalten(dataframe, num_cols, ("volumenstrom", "m³/h", "m3/h"))
+    if not vol_cols:
         return None
-    cat_cols = [c for c in dataframe.columns if c not in num_cols]
-    y_cols = num_cols[:4]
-    if cat_cols:
-        fig = px.bar(
+
+    x_col = _finde_x_spalte(dataframe, num_cols)
+    fig = (
+        px.bar(
             dataframe,
-            x=cat_cols[0],
-            y=y_cols,
+            x=x_col,
+            y=vol_cols,
             barmode="group",
-            title="Bilanz- und Stromgrößen",
+            title="Volumenströme der Stoffströme",
+            labels={"value": "Volumenstrom (m³/h)", "variable": "Größe"},
         )
-    else:
-        fig = px.line(
+        if x_col
+        else px.line(
             dataframe,
-            y=y_cols,
+            y=vol_cols,
             markers=True,
-            title="Verlauf der numerischen Bilanzgrößen",
+            title="Volumenströme der Stoffströme",
+            labels={"value": "Volumenstrom (m³/h)", "variable": "Größe"},
         )
+    )
+    fig.update_layout(
+        plot_bgcolor="#FFFFFF",
+        paper_bgcolor="#FFFFFF",
+        margin=dict(t=45, r=20, b=35, l=20),
+        legend_title_text="",
+    )
+    return fig
+
+
+def baue_konzentrations_chart(dataframe):
+    """Erstellt ein Diagramm für Konzentrationen (TDS, Sulfat usw., ohne Fracht)."""
+    if not isinstance(dataframe, pd.DataFrame) or dataframe.empty:
+        return None
+    num_cols = list(dataframe.select_dtypes(include=[np.number]).columns)
+    konz_cols = _waehle_spalten(dataframe, num_cols, ("tds", "sulfat", "so4", "konzentration", "mg/l"))
+    if not konz_cols:
+        return None
+
+    x_col = _finde_x_spalte(dataframe, num_cols)
+    fig = (
+        px.bar(
+            dataframe,
+            x=x_col,
+            y=konz_cols,
+            barmode="group",
+            title="Konzentrationen der Stoffströme",
+            labels={"value": "Konzentration (mg/L)", "variable": "Parameter"},
+        )
+        if x_col
+        else px.line(
+            dataframe,
+            y=konz_cols,
+            markers=True,
+            title="Konzentrationen der Stoffströme",
+            labels={"value": "Konzentration (mg/L)", "variable": "Parameter"},
+        )
+    )
     fig.update_layout(
         plot_bgcolor="#FFFFFF",
         paper_bgcolor="#FFFFFF",
@@ -1075,9 +1135,15 @@ with tab_bilanz:
             file_name="bilanz_brackwasser.csv",
             mime="text/csv",
         )
-        stoff_fig = baue_stoffstrom_chart(df)
-        if stoff_fig is not None:
-            st.plotly_chart(stoff_fig, width="stretch")
+
+        vol_fig = baue_volumenstrom_chart(df)
+        konz_fig = baue_konzentrations_chart(df)
+        if vol_fig is not None or konz_fig is not None:
+            col_vol, col_konz = st.columns(2)
+            if vol_fig is not None:
+                col_vol.plotly_chart(vol_fig, width="stretch")
+            if konz_fig is not None:
+                col_konz.plotly_chart(konz_fig, width="stretch")
     else:
         st.info("Keine Bilanzdaten verfügbar.")
 
