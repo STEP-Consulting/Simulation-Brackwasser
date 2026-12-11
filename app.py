@@ -767,14 +767,10 @@ st.markdown(
 # 5. SIDEBAR
 # ============================================================
 
-p_default = sim.standard_parameter()
-varianten = list(sim.VARIANTEN.keys())
+def _clamp(val, lo, hi):
+    """Begrenzt einen Zahlenwert sicher auf [lo, hi]."""
+    return max(lo, min(hi, float(val)))
 
-if p_default.get("variante") not in varianten:
-    raise ValueError(
-        "Die Standardvariante aus simulation.py ist nicht in "
-        "sim.VARIANTEN enthalten."
-    )
 
 with st.sidebar:
     st.header("Simulationseingaben")
@@ -836,10 +832,10 @@ with st.sidebar:
     with st.expander("UO – Umkehrosmose", expanded=True):
         y_uo = st.slider(
             "UO-Ausbeute (%)",
-            1.0,
-            99.0,
-            float(p_default["y_uo"]),
-            1.0,
+            min_value=45.0,
+            max_value=95.0,
+            value=_clamp(p_default["y_uo"], 45.0, 95.0),
+            step=1.0,
             key="bw_y_uo",
         )
 
@@ -852,28 +848,28 @@ with st.sidebar:
         )
         p_nf = st.number_input(
             "NF-Zulaufdruck (bar)",
-            min_value=0.0,
-            max_value=100.0,
-            value=float(p_default["p_nf"]),
+            min_value=6.0,
+            max_value=12.0,
+            value=_clamp(p_default["p_nf"], 6.0, 12.0),
             step=0.5,
             key="bw_p_nf",
             disabled=not aktiv["nf"],
         )
         y_nf = st.slider(
             "NF-Ausbeute (%)",
-            1.0,
-            99.0,
-            float(p_default["y_nf"]),
-            1.0,
+            min_value=45.0,
+            max_value=95.0,
+            value=_clamp(p_default["y_nf"], 45.0, 95.0),
+            step=1.0,
             key="bw_y_nf",
             disabled=(not aktiv["nf"] or druck_interp),
         )
         nf_perm_prod_anteil = st.slider(
             "NF-Permeat im Produktstrom (%)",
-            0.0,
-            100.0,
-            float(p_default.get("nf_perm_produkt_anteil", 0.0)),
-            5.0,
+            min_value=0.0,
+            max_value=100.0,
+            value=_clamp(p_default.get("nf_perm_produkt_anteil", 0.0), 0.0, 100.0),
+            step=5.0,
             key="bw_nf_perm_prod_anteil",
             disabled=not aktiv["nf"],
         )
@@ -896,22 +892,23 @@ with st.sidebar:
     with st.expander("FCDI – kapazitive Deionisation", expanded=aktiv["fcdi"]):
         y_fcdi = st.slider(
             "FCDI-Ausbeute (%)",
-            1.0,
-            99.0,
-            float(p_default["y_fcdi"]),
-            1.0,
+            min_value=1.0,
+            max_value=99.0,
+            value=_clamp(p_default["y_fcdi"], 1.0, 99.0),
+            step=1.0,
             key="bw_y_fcdi",
             disabled=not aktiv["fcdi"],
         )
 
     with st.expander("Energie, Bilanzierung und Modell", expanded=False):
+        eta_default_pct = int(round(_clamp(float(p_default["eta_pumpe"]) * 100.0, 60.0, 80.0)))
         eta_pumpe = (
             st.slider(
                 "Pumpenwirkungsgrad (%)",
-                10,
-                100,
-                int(round(float(p_default["eta_pumpe"]) * 100)),
-                1,
+                min_value=60,
+                max_value=80,
+                value=eta_default_pct,
+                step=1,
                 key="bw_eta_pumpe",
             )
             / 100.0
@@ -943,7 +940,6 @@ with st.sidebar:
             ),
             key="bw_range_modus",
         )
-
 
 # ============================================================
 # 6. PARAMETER & BERECHNUNG
