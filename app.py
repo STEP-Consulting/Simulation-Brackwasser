@@ -987,6 +987,25 @@ if fehler:
     st.error(f"Die Simulation konnte nicht durchgeführt werden: {fehler}")
     st.stop()
 
+# ============================================================
+# 8. PROZESSFLIEẞBILD DIREKT UNTER BEDIENUNG & MODELLÜBERSICHT
+# ============================================================
+
+st.subheader("Prozessfließbild")
+svg_code, svg_fehler, svg_hinweis = sicheres_svg(res)
+
+if svg_hinweis:
+    st.caption(svg_hinweis)
+
+if svg_code:
+    st.markdown(
+        f'<div class="svg-card">{svg_code}</div>',
+        unsafe_allow_html=True,
+    )
+else:
+    st.info(svg_fehler or "Kein Prozessfließbild verfügbar.")
+
+st.divider()
 
 # ============================================================
 # 7. VARIANTENVERGLEICH & AUSGABE
@@ -1012,25 +1031,7 @@ for var_name, eintrag in vergleich.items():
         st.warning(f"**{var_name}:** " + " | ".join(str(w) for w in warnungen))
 
 
-# ============================================================
-# 8. PROZESSFLIEẞBILD DIREKT UNTER BEDIENUNG & MODELLÜBERSICHT
-# ============================================================
 
-st.subheader("Prozessfließbild")
-svg_code, svg_fehler, svg_hinweis = sicheres_svg(res)
-
-if svg_hinweis:
-    st.caption(svg_hinweis)
-
-if svg_code:
-    st.markdown(
-        f'<div class="svg-card">{svg_code}</div>',
-        unsafe_allow_html=True,
-    )
-else:
-    st.info(svg_fehler or "Kein Prozessfließbild verfügbar.")
-
-st.divider()
 
 # ============================================================
 # 9. ERGEBNISDARSTELLUNG
