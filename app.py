@@ -987,26 +987,29 @@ if fehler:
     st.error(f"Die Simulation konnte nicht durchgeführt werden: {fehler}")
     st.stop()
 
+
 # ============================================================
-# 7. PROZESSFLIEẞBILD DIREKT UNTER BEDIENUNG & MODELLÜBERSICHT
+# 7. VARIANTENVERGLEICH & AUSGABE
 # ============================================================
 
-st.subheader("Prozessfließbild")
-svg_code, svg_fehler, svg_hinweis = sicheres_svg(res)
+vergleich = sichere_vergleich(p_basis)
+if not isinstance(vergleich, dict):
+    vergleich = normalisiere_vergleich(vergleich)
 
-if svg_hinweis:
-    st.caption(svg_hinweis)
+vergleich_df = vergleiche_als_dataframe(vergleich)
+fig_vergleich = baue_varianten_chart(vergleich_df)
 
-if svg_code:
-    st.markdown(
-        f'<div class="svg-card">{svg_code}</div>',
-        unsafe_allow_html=True,
-    )
-else:
-    st.info(svg_fehler or "Kein Prozessfließbild verfügbar.")
+if fig_vergleich is not None:
+    st.plotly_chart(fig_vergleich, use_container_width=True)
 
-st.divider()
-
+for var_name, eintrag in vergleich.items():
+    if not isinstance(eintrag, dict):
+        continue
+    warnungen = eintrag.get("warnungen") or []
+    if "fehler" in eintrag:
+        st.error(f"**{var_name}:** {eintrag['fehler']}")
+    elif warnungen:
+        st.warning(f"**{var_name}:** " + " | ".join(str(w) for w in warnungen))
 
 # ============================================================
 # 8. ERGEBNISDARSTELLUNG
