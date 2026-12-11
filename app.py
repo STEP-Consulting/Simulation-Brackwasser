@@ -172,7 +172,7 @@ def check_password():
 
     with st.form("login_form"):
         pwd = st.text_input("Passwort", type="password")
-        submitted = st.form_submit_button("Anmelden", use_container_width=True)
+        submitted = st.form_submit_button("Anmelden", width="stretch")
 
     if submitted:
         if hmac.compare_digest(pwd.encode("utf-8"), soll.encode("utf-8")):
@@ -785,7 +785,7 @@ def _clamp(val, lo, hi):
 with st.sidebar:
     st.header("Simulationseingaben")
 
-    if st.button("Standardwerte wiederherstellen", use_container_width=True):
+    if st.button("Standardwerte wiederherstellen", width="stretch"):
         for key in list(st.session_state.keys()):
             if key.startswith("bw_"):
                 del st.session_state[key]
@@ -953,7 +953,7 @@ with st.sidebar:
 
 
 # ============================================================
-# 6. PARAMETER & BERECHNUNG
+# 6. PARAMETER, BERECHNUNG & PROZESSFLIESSBILD
 # ============================================================
 
 p_basis = dict(p_default)
@@ -979,17 +979,15 @@ p_basis.update(
 )
 
 p_einzel = sim.mit_variante(p_basis, variante)
+res, fehler = sichere_berechnung(p_einzel)
 
-with st.spinner("Simulation wird berechnet ..."):
-    res, fehler = sichere_berechnung(p_einzel)
-
-if fehler:
-    st.error(f"Die Simulation konnte nicht durchgeführt werden: {fehler}")
+if fehler or not isinstance(res, dict):
+    st.error(f"Die Simulation konnte nicht berechnet werden: {fehler or 'Unbekannter Fehler'}")
     st.stop()
 
-# ============================================================
-# 8. PROZESSFLIEẞBILD DIREKT UNTER BEDIENUNG & MODELLÜBERSICHT
-# ============================================================
+kenn = res.get("kenn") if isinstance(res.get("kenn"), dict) else {}
+df = res.get("df") if isinstance(res.get("df"), pd.DataFrame) else pd.DataFrame()
+e_spez = kenn.get("e_spez") if isinstance(kenn.get("e_spez"), dict) else {}
 
 st.subheader("Prozessfließbild")
 svg_code, svg_fehler, svg_hinweis = sicheres_svg(res)
@@ -998,14 +996,12 @@ if svg_hinweis:
     st.caption(svg_hinweis)
 
 if svg_code:
-    st.markdown(
-        f'<div class="svg-card">{svg_code}</div>',
-        unsafe_allow_html=True,
-    )
+    st.markdown(f'<div class="svg-card">{svg_code}</div>', unsafe_allow_html=True)
 else:
     st.info(svg_fehler or "Kein Prozessfließbild verfügbar.")
 
 st.divider()
+
 
 # ============================================================
 # 7. VARIANTENVERGLEICH & AUSGABE
@@ -1019,22 +1015,20 @@ vergleich_df = vergleiche_als_dataframe(vergleich)
 fig_vergleich = baue_varianten_chart(vergleich_df)
 
 if fig_vergleich is not None:
-    st.plotly_chart(fig_vergleich, use_container_width=True)
+    st.plotly_chart(fig_vergleich, width="stretch")
 
 for var_name, eintrag in vergleich.items():
     if not isinstance(eintrag, dict):
         continue
-    warnungen = eintrag.get("warnungen") or []
+    var_warnungen = eintrag.get("warnungen") or []
     if "fehler" in eintrag:
         st.error(f"**{var_name}:** {eintrag['fehler']}")
-    elif warnungen:
-        st.warning(f"**{var_name}:** " + " | ".join(str(w) for w in warnungen))
-
-
+    elif var_warnungen:
+        st.warning(f"**{var_name}:** " + " | ".join(str(w) for w in var_warnungen))
 
 
 # ============================================================
-# 9. ERGEBNISDARSTELLUNG
+# 8. ERGEBNISDARSTELLUNG
 # ============================================================
 
 warnungen = []
@@ -1074,7 +1068,7 @@ with tab_bilanz:
             ["Volumenstrom (m³/h)", "TDS (mg/L)", "Sulfat (mg/L)", "TDS-Fracht (g/h)"],
             stellen=2,
         )
-        st.dataframe(df_anzeige, use_container_width=True, hide_index=True)
+        st.dataframe(df_anzeige, width="stretch", hide_index=True)
         st.download_button(
             label="Bilanz als CSV herunterladen",
             data=csv_export(df),
@@ -1083,21 +1077,20 @@ with tab_bilanz:
         )
         stoff_fig = baue_stoffstrom_chart(df)
         if stoff_fig is not None:
-            st.plotly_chart(stoff_fig, use_container_width=True)
+            st.plotly_chart(stoff_fig, width="stretch")
     else:
         st.info("Keine Bilanzdaten verfügbar.")
 
 with tab_vergleich:
-    vergleich_df = vergleiche_als_dataframe(vergleich)
     if not vergleich_df.empty:
         vergleich_anzeige = format_dataframe(
             vergleich_df,
             ["Ausbeute (%)", "Produkt-TDS (mg/L)", "Spez. Energie (kWh/m³)", "Stromkosten (€/m³)"],
             stellen=2,
         )
-        st.dataframe(vergleich_anzeige, use_container_width=True, hide_index=True)
+        st.dataframe(vergleich_anzeige, width="stretch", hide_index=True)
         var_fig = baue_varianten_chart(vergleich_df)
         if var_fig is not None:
-            st.plotly_chart(var_fig, use_container_width=True)
+            st.plotly_chart(var_fig, width="stretch")
     else:
         st.info("Kein Variantenvergleich verfügbar.")
