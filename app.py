@@ -1064,7 +1064,7 @@ st.divider()
 
 
 # ============================================================
-# 7. VARIANTENVERGLEICH & AUSGABE
+# 7. VARIANTENVERGLEICH & WARNUNGEN
 # ============================================================
 
 vergleich = sichere_vergleich(p_basis)
@@ -1072,10 +1072,6 @@ if not isinstance(vergleich, dict):
     vergleich = normalisiere_vergleich(vergleich)
 
 vergleich_df = vergleiche_als_dataframe(vergleich)
-fig_vergleich = baue_varianten_chart(vergleich_df)
-
-if fig_vergleich is not None:
-    st.plotly_chart(fig_vergleich, width="stretch")
 
 for var_name, eintrag in vergleich.items():
     if not isinstance(eintrag, dict):
