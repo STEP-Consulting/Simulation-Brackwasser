@@ -767,6 +767,16 @@ st.markdown(
 # 5. SIDEBAR
 # ============================================================
 
+p_default = sim.standard_parameter()
+varianten = list(sim.VARIANTEN.keys())
+
+if p_default.get("variante") not in varianten:
+    raise ValueError(
+        "Die Standardvariante aus simulation.py ist nicht in "
+        "sim.VARIANTEN enthalten."
+    )
+
+
 def _clamp(val, lo, hi):
     """Begrenzt einen Zahlenwert sicher auf [lo, hi]."""
     return max(lo, min(hi, float(val)))
@@ -941,6 +951,7 @@ with st.sidebar:
             key="bw_range_modus",
         )
 
+
 # ============================================================
 # 6. PARAMETER & BERECHNUNG
 # ============================================================
@@ -973,16 +984,8 @@ with st.spinner("Simulation wird berechnet ..."):
     res, fehler = sichere_berechnung(p_einzel)
 
 if fehler:
-    st.error(f"Die Simulation konnte nicht berechnet werden: {fehler}")
+    st.error(f"Die Simulation konnte nicht durchgeführt werden: {fehler}")
     st.stop()
-
-kenn = res.get("kenn") if isinstance(res.get("kenn"), dict) else {}
-df = res.get("df") if isinstance(res.get("df"), pd.DataFrame) else pd.DataFrame()
-e_spez = kenn.get("e_spez") if isinstance(kenn.get("e_spez"), dict) else {}
-
-with st.spinner("Variantenvergleich wird berechnet ..."):
-    vergleich = sichere_vergleich(p_basis)
-
 
 # ============================================================
 # 7. PROZESSFLIEẞBILD DIREKT UNTER BEDIENUNG & MODELLÜBERSICHT
